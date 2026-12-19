@@ -1,12 +1,16 @@
 """
-SAKEC TBI & Entrepreneurship and Incubation Cell — Integrated AI Engine
+SAKEC TBI & Entrepreneurship and Incubation Cell — Integrated Multi-Provider AI Engine
 Market Research, Feasibility Evaluation & 6-Stage Guided Prompt Framework
 Aligned with NISP 2019, MoE's Innovation Cell (MIC) / YUKTI-NIR & TRL/MRL/IRL Standards.
 
-Pure Python 3 standard library.
-- Uses live Gemini API automatically if GEMINI_API_KEY is set in environment.
-- Falls back seamlessly to a rich, domain-aware heuristic Market Research & Feasibility Engine
-  so the platform works 100% out-of-the-box with zero external dependencies.
+Pure Python 3 standard library (`urllib.request`, zero external pip dependencies).
+Supports user-supplied OR server-configured API keys for:
+  - Google Gemini (gemini-2.5-flash, gemini-2.0-flash, etc.)
+  - OpenAI (gpt-4o-mini, gpt-4o, etc.)
+  - Groq (llama-3.3-70b-versatile, etc.)
+  - OpenRouter (any model)
+  - Any Custom OpenAI-Compatible API endpoint (DeepSeek, Mistral, Together, Perplexity, etc.)
+  - Built-in SAKEC Domain-Aware Offline Engine (automatic fallback when no key is supplied)
 
 Developed by Dr. Rohan Appasaheb Borgalli
 """
@@ -20,6 +24,39 @@ from datetime import datetime
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+
+PROVIDER_DEFAULTS = {
+    "gemini": {
+        "label": "Google Gemini",
+        "default_model": "gemini-2.5-flash",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    },
+    "openai": {
+        "label": "OpenAI",
+        "default_model": "gpt-4o-mini",
+        "base_url": "https://api.openai.com/v1/chat/completions",
+    },
+    "groq": {
+        "label": "Groq",
+        "default_model": "llama-3.3-70b-versatile",
+        "base_url": "https://api.groq.com/openai/v1/chat/completions",
+    },
+    "openrouter": {
+        "label": "OpenRouter",
+        "default_model": "google/gemini-2.0-flash-exp:free",
+        "base_url": "https://openrouter.ai/api/v1/chat/completions",
+    },
+    "custom": {
+        "label": "Custom OpenAI-Compatible API",
+        "default_model": "gpt-4o-mini",
+        "base_url": "",
+    },
+    "builtin": {
+        "label": "Built-in Offline SAKEC Engine",
+        "default_model": "sakec-heuristic-v1",
+        "base_url": "",
+    },
+}
 
 # Domain market intelligence benchmarks (India & Global context)
 DOMAIN_BENCHMARKS = {
@@ -275,10 +312,7 @@ def get_all_guided_prompts(idea: dict) -> list:
 
 
 def compute_feasibility_score(idea: dict) -> dict:
-    """
-    Deterministic, transparent 100-point Idea Feasibility Rubric across 6 weighted dimensions.
-    Calibrated for student innovations progressing from Ideation -> PoC -> Pre-Incubation.
-    """
+    """Deterministic, transparent 100-point Idea Feasibility Rubric across 6 weighted dimensions."""
     def _text_depth(val: str, ideal_words: int) -> float:
         words = len(re.findall(r"\w+", val or ""))
         if words == 0:
@@ -304,18 +338,12 @@ def compute_feasibility_score(idea: dict) -> dict:
     except Exception:
         team_count = 1
 
-    # 1. Problem-Solution Fit (20 pts)
     dim_ps = round(6 + 7 * problem_d + 7 * solution_d, 1)
-    # 2. Market Viability & Demand (20 pts)
     dim_mkt = round(5 + 8 * cust_d + 4 * comp_d + 3 * min(1.0, mrl / 5.0), 1)
-    # 3. Technical Feasibility & TRL Readiness (15 pts)
     dim_tech = round(4 + 7 * min(1.0, trl / 6.0) + 2.5 * solution_d + 1.5 * has_demo, 1)
-    # 4. Innovation, Differentiation & IP Potential (15 pts)
     ip_bonus = 3.5 if ("yes" in ip_pot or "patent" in ip_pot or "filed" in ip_pot) else (1.5 if "eval" in ip_pot else 0.5)
     dim_ip = round(4 + 6.5 * unique_d + ip_bonus + 1.0 * comp_d, 1)
-    # 5. Business Model & Financial Sustainability (15 pts)
     dim_biz = round(4 + 8 * rev_d + 3 * min(1.0, irl / 5.0), 1)
-    # 6. Team Capability & Execution Readiness (15 pts)
     team_factor = min(1.0, team_count / 3.0)
     dim_team = round(5 + 6 * team_factor + 2.5 * has_demo + 1.5 * min(1.0, trl / 4.0), 1)
 
@@ -357,14 +385,16 @@ def compute_feasibility_score(idea: dict) -> dict:
     }
 
 
-def _call_gemini_api(prompt: str) -> str:
-    """Optional live Gemini API call using pure Python urllib (no extra pip packages)."""
-    if not GEMINI_API_KEY:
-        return ""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+def _call_gemini_api(prompt: str, api_key: str, model: str = "") -> tuple:
+    """Call Google Gemini REST API using pure Python urllib. Returns (text, error_msg)."""
+    key = (api_key or "").strip()
+    if not key:
+        return "", "Missing Gemini API key."
+    mdl = (model or GEMINI_MODEL or "gemini-2.5-flash").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={key}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.45, "maxOutputTokens": 1400},
+        "generationConfig": {"temperature": 0.45, "maxOutputTokens": 2048},
     }
     req = urllib.request.Request(
         url,
@@ -373,15 +403,130 @@ def _call_gemini_api(prompt: str) -> str:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=35) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             candidates = data.get("candidates") or []
             if candidates:
                 parts = candidates[0].get("content", {}).get("parts", [])
-                return "\n".join(p.get("text", "") for p in parts if p.get("text")).strip()
-    except Exception:
-        return ""
-    return ""
+                text = "\n".join(p.get("text", "") for p in parts if p.get("text")).strip()
+                if text:
+                    return text, ""
+            return "", "Gemini returned an empty response."
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        try:
+            msg = json.loads(err_body).get("error", {}).get("message", err_body[:260])
+        except Exception:
+            msg = err_body[:260]
+        return "", f"Gemini HTTP {e.code}: {msg}"
+    except Exception as e:
+        return "", f"Gemini connection error: {str(e)}"
+
+
+def _call_openai_compatible_api(prompt: str, api_key: str, model: str, endpoint_url: str, provider_label: str) -> tuple:
+    """Call OpenAI, Groq, OpenRouter, or any OpenAI-compatible Chat Completions endpoint."""
+    key = (api_key or "").strip()
+    if not key:
+        return "", f"Missing {provider_label} API key."
+    if not endpoint_url:
+        return "", f"Missing API endpoint URL for {provider_label}."
+    url = endpoint_url.strip()
+    if not url.endswith("/chat/completions") and not url.endswith("/completions"):
+        url = url.rstrip("/") + "/chat/completions"
+
+    payload = {
+        "model": model.strip(),
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are an expert Indian Startup Mentor, Venture Market Researcher, and TBI Evaluator at Shah & Anchor Kutchhi Engineering College (SAKEC TBI). Provide structured, actionable, India-grounded responses in Markdown.",
+            },
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.45,
+        "max_tokens": 1800,
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {key}",
+        "User-Agent": "SAKEC-TBI-Ideation-Hub/1.0",
+    }
+    if "openrouter.ai" in url.lower():
+        headers["HTTP-Referer"] = "https://sakec-tbi.onrender.com/ideation"
+        headers["X-Title"] = "SAKEC TBI AI Ideation Hub"
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=35) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            choices = data.get("choices") or []
+            if choices:
+                msg = choices[0].get("message", {}).get("content", "").strip()
+                if msg:
+                    return msg, ""
+            return "", f"{provider_label} returned an empty response."
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        try:
+            parsed_e = json.loads(err_body)
+            msg = parsed_e.get("error", {}).get("message", err_body[:260]) if isinstance(parsed_e.get("error"), dict) else str(parsed_e.get("error", err_body[:260]))
+        except Exception:
+            msg = err_body[:260]
+        return "", f"{provider_label} HTTP {e.code}: {msg}"
+    except Exception as e:
+        return "", f"{provider_label} connection error: {str(e)}"
+
+
+def call_live_llm(prompt: str, ai_config: dict = None) -> tuple:
+    """
+    Dispatch to the requested live AI provider (user BYOK key or server GEMINI_API_KEY).
+    Returns (response_text, mode_label, error_message).
+    """
+    cfg = ai_config or {}
+    provider = (cfg.get("provider") or "").strip().lower()
+    api_key = (cfg.get("api_key") or "").strip()
+    model = (cfg.get("model") or "").strip()
+    base_url = (cfg.get("base_url") or "").strip()
+
+    # If user explicitly picked builtin, skip external APIs
+    if provider == "builtin":
+        return "", "SAKEC Built-in AI Feasibility & Research Engine", ""
+
+    # If no user key provided, fall back to server-level GEMINI_API_KEY if configured
+    if not api_key:
+        if GEMINI_API_KEY:
+            text, err = _call_gemini_api(prompt, GEMINI_API_KEY, model or GEMINI_MODEL)
+            if text:
+                return text, f"Gemini Live AI ({model or GEMINI_MODEL})", ""
+            return "", "", err
+        return "", "", ""
+
+    if not provider or provider == "gemini":
+        mdl = model or PROVIDER_DEFAULTS["gemini"]["default_model"]
+        text, err = _call_gemini_api(prompt, api_key, mdl)
+        return text, f"Google Gemini ({mdl})", err
+
+    if provider in ("openai", "groq", "openrouter", "custom"):
+        pdef = PROVIDER_DEFAULTS[provider]
+        mdl = model or pdef["default_model"]
+        url = base_url or pdef["base_url"]
+        text, err = _call_openai_compatible_api(prompt, api_key, mdl, url, pdef["label"])
+        return text, f"{pdef['label']} ({mdl})", err
+
+    return "", "", f"Unsupported AI provider: {provider}"
+
+
+def test_ai_connection(ai_config: dict) -> dict:
+    """Quick 1-click verification for user-supplied API keys."""
+    text, mode, err = call_live_llm("Reply in one short sentence confirming connection to SAKEC TBI AI Ideation Hub.", ai_config)
+    if text:
+        return {"ok": True, "mode": mode, "reply": text[:200]}
+    return {"ok": False, "error": err or "No API key provided. Using Built-in Offline Engine."}
 
 
 def _generate_heuristic_stage_report(idea: dict, stage_id: str, feasibility: dict) -> str:
@@ -476,7 +621,6 @@ def _generate_heuristic_stage_report(idea: dict, stage_id: str, feasibility: dic
             f"- 45% Prototype/Cloud/BOM | 20% Customer Pilot & Field Testing | 20% IPR / Legal / Incorporation | 15% Contingency & Certification."
         )
 
-    # stage_6_preincubation
     return (
         f"### 1. Pre-Incubation Readiness Verdict\n"
         f"- **Overall Feasibility Score:** {feasibility['total_score']}/100 (**{feasibility['readiness_tier']}**)\n"
@@ -489,20 +633,24 @@ def _generate_heuristic_stage_report(idea: dict, stage_id: str, feasibility: dic
     )
 
 
-def run_ai_stage_analysis(idea: dict, stage_id: str, custom_question: str = "") -> dict:
-    """Execute a guided AI Market Research / Feasibility stage (Gemini Live or Built-in Engine)."""
+def run_ai_stage_analysis(idea: dict, stage_id: str, custom_question: str = "", ai_config: dict = None, prompt_override: str = "") -> dict:
+    """Execute a guided AI Market Research / Feasibility stage using user BYOK key, server key, or Built-in Engine."""
     prompt_info = build_stage_prompt(idea, stage_id)
-    full_prompt = prompt_info["prompt"]
+    full_prompt = prompt_override.strip() if (prompt_override and prompt_override.strip()) else prompt_info["prompt"]
     if custom_question and custom_question.strip():
         full_prompt += f"\n\nAdditional Student Question:\n{custom_question.strip()}"
 
     feasibility = compute_feasibility_score(idea)
-    live_text = _call_gemini_api(full_prompt)
+    live_text, live_mode, live_err = call_live_llm(full_prompt, ai_config)
+
+    api_warning = ""
     if live_text:
-        mode = f"Gemini Live AI ({GEMINI_MODEL})"
+        mode = live_mode
         analysis_md = live_text
     else:
         mode = "SAKEC Built-in AI Feasibility & Research Engine"
+        if live_err:
+            api_warning = f"Live API Note ({live_err}) — showing Built-in SAKEC AI Engine analysis below."
         analysis_md = _generate_heuristic_stage_report(idea, stage_id, feasibility)
         if custom_question and custom_question.strip():
             analysis_md += (
@@ -520,6 +668,7 @@ def run_ai_stage_analysis(idea: dict, stage_id: str, custom_question: str = "") 
         "deliverable": prompt_info["deliverable"],
         "prompt_used": full_prompt,
         "ai_mode": mode,
+        "api_warning": api_warning,
         "analysis_markdown": analysis_md,
         "feasibility": feasibility,
         "generated_at": datetime.utcnow().isoformat() + "Z",

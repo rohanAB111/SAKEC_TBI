@@ -970,6 +970,7 @@ def handle_ideation_api(handler, method: str, parsed) -> bool:
             "trl_definitions": ideation_ai.TRL_DEFINITIONS,
             "guided_stages": ideation_ai.GUIDED_STAGES,
             "gemini_live_enabled": bool(ideation_ai.GEMINI_API_KEY),
+            "ai_providers": ideation_ai.PROVIDER_DEFAULTS,
             "official_onedrive_url": OFFICIAL_ONEDRIVE_URL,
         })
         return True
@@ -1090,6 +1091,12 @@ def handle_ideation_api(handler, method: str, parsed) -> bool:
 
     if method == "GET" and path == "/api/ideation/me":
         _send_json(handler, {"user": user})
+        return True
+
+    if method == "POST" and path == "/api/ideation/ai-test":
+        body = _read_json_body(handler)
+        res = ideation_ai.test_ai_connection(body.get("ai_config") or body)
+        _send_json(handler, res, 200 if res.get("ok") else 400)
         return True
 
     # 4. Dashboard & Analytics
@@ -1340,7 +1347,9 @@ def handle_ideation_api(handler, method: str, parsed) -> bool:
                 body = _read_json_body(handler)
                 stage_id = (body.get("stage_id") or "stage_1_problem").strip()
                 custom_q = (body.get("custom_question") or "").strip()
-                result = ideation_ai.run_ai_stage_analysis(idea, stage_id, custom_q)
+                ai_cfg = body.get("ai_config") or {}
+                prompt_ov = (body.get("prompt_override") or "").strip()
+                result = ideation_ai.run_ai_stage_analysis(idea, stage_id, custom_q, ai_config=ai_cfg, prompt_override=prompt_ov)
                 now = datetime.utcnow().isoformat() + "Z"
 
                 conn.execute(
