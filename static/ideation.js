@@ -412,15 +412,103 @@ function clearAiConfig() {
   showToast("Cleared saved API key. Using Built-in SAKEC Engine.");
 }
 
+async function callBrowserDirectAI(promptText, cfg) {
+  const prov = (cfg.provider || "gemini").toLowerCase();
+  const key = (cfg.api_key || "").trim();
+  if (!key || prov === "builtin") return null;
+
+  if (prov === "gemini") {
+    const models = [...new Set([cfg.model || "gemini-2.5-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"].filter(Boolean))];
+    let lastErr = "";
+    for (const mdl of models) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(key)}`;
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+          generationConfig: { temperature: 0.45, maxOutputTokens: 2048 },
+        }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (r.ok && data.candidates?.[0]?.content?.parts) {
+        const txt = data.candidates[0].content.parts.map((p) => p.text || "").join("\n").trim();
+        if (txt) return { text: txt, mode: `Google Gemini Direct (${mdl})` };
+      }
+      lastErr = data.error?.message || `HTTP ${r.status}`;
+      if (r.status === 400 || r.status === 403 || lastErr.includes("API_KEY_INVALID")) break;
+    }
+    throw new Error(`Gemini: ${lastErr}`);
+  }
+
+  const endpoints = {
+    openai: "https://api.openai.com/v1/chat/completions",
+    groq: "https://api.groq.com/openai/v1/chat/completions",
+    openrouter: "https://openrouter.ai/api/v1/chat/completions",
+    custom: (cfg.base_url || "").trim(),
+  };
+  let url = endpoints[prov];
+  if (!url) throw new Error("Missing endpoint URL.");
+  if (!url.endsWith("/chat/completions") && !url.endsWith("/completions")) {
+    url = url.replace(/\/+$/, "") + "/chat/completions";
+  }
+  const models = prov === "groq"
+    ? [...new Set([cfg.model || "llama-3.3-70b-versatile", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"].filter(Boolean))]
+    : [cfg.model || AI_DEFAULT_MODELS[prov] || "gpt-4o-mini"];
+
+  let lastErr = "";
+  for (const mdl of models) {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${key}`,
+      },
+      body: JSON.stringify({
+        model: mdl,
+        messages: [
+          { role: "system", content: "You are an expert Indian Startup Mentor and TBI Evaluator at SAKEC TBI. Give structured, actionable Markdown answers." },
+          { role: "user", content: promptText },
+        ],
+        temperature: 0.45,
+        max_tokens: 1800,
+      }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok && data.choices?.[0]?.message?.content) {
+      return { text: data.choices[0].message.content.trim(), mode: `${prov.toUpperCase()} Direct (${mdl})` };
+    }
+    lastErr = data.error?.message || `HTTP ${r.status}`;
+    if (r.status === 401) break;
+  }
+  throw new Error(`${prov.toUpperCase()}: ${lastErr}`);
+}
+
 async function testAiConfig() {
   saveAiConfig();
   const cfg = getAiConfig();
   const statusEl = document.getElementById("aiTestStatus");
   const btn = document.getElementById("testAiBtn");
   btn.disabled = true;
-  statusEl.textContent = "Testing live AI connection...";
+  statusEl.textContent = "Testing live AI connection (direct from browser)...";
   statusEl.style.color = "var(--muted)";
   try {
+    if (cfg.api_key && cfg.provider !== "builtin") {
+      try {
+        const direct = await callBrowserDirectAI("Reply in 5 words confirming SAKEC TBI AI connection.", cfg);
+        if (direct && direct.text) {
+          statusEl.textContent = `Connected! (${direct.mode})`;
+          statusEl.style.color = "var(--success)";
+          showToast(`Live AI connected: ${direct.mode}`);
+          return;
+        }
+      } catch (directErr) {
+        // Only fall back to server proxy on network/CORS error, otherwise surface exact provider message
+        if (!String(directErr.message || "").includes("Failed to fetch")) {
+          throw directErr;
+        }
+      }
+    }
     const res = await api("/api/ideation/ai-test", {
       method: "POST",
       body: JSON.stringify({ ai_config: cfg }),
@@ -497,15 +585,39 @@ async function runSelectedAiStage() {
   btn.disabled = true;
   btn.textContent = curKey ? "Calling Live AI..." : "Running AI Research...";
   try {
+    const customQ = document.getElementById("aiCustomQuestion").value.trim();
+    const promptTxt = document.getElementById("activePromptBox").value.trim();
+    const fullPrompt = customQ ? `${promptTxt}\n\nAdditional Student Question:\n${customQ}` : promptTxt;
+    let clientLiveText = "";
+    let clientLiveMode = "";
+    let directErrMsg = "";
+
+    if (curKey && cfg.provider !== "builtin") {
+      try {
+        const direct = await callBrowserDirectAI(fullPrompt, cfg);
+        if (direct && direct.text) {
+          clientLiveText = direct.text;
+          clientLiveMode = direct.mode;
+        }
+      } catch (de) {
+        directErrMsg = de.message || String(de);
+      }
+    }
+
     const res = await api(`/api/ideation/ideas/${ideaId}/ai-evaluate`, {
       method: "POST",
       body: JSON.stringify({
         stage_id: STATE.selectedStageId,
-        custom_question: document.getElementById("aiCustomQuestion").value.trim(),
-        prompt_override: document.getElementById("activePromptBox").value.trim(),
-        ai_config: cfg,
+        custom_question: customQ,
+        prompt_override: promptTxt,
+        ai_config: clientLiveText ? { provider: "builtin" } : cfg,
+        client_live_text: clientLiveText,
+        client_live_mode: clientLiveMode,
       }),
     });
+    if (!clientLiveText && directErrMsg && !res.api_warning) {
+      res.api_warning = directErrMsg;
+    }
     document.getElementById("aiOutputMeta").textContent = `${res.stage_title} • ${res.ai_mode}`;
     const warnHtml = res.api_warning
       ? `<div style="background:#fef3c7;color:#92400e;padding:8px 10px;border-radius:6px;margin-bottom:10px;font-size:12.5px;"><strong>Note:</strong> ${esc(res.api_warning)}</div>`
