@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SAKEC TBI — AI Ideation &amp; Pre-Incubation Hub</title>
+  <link rel="stylesheet" href="/static/ideation.css" />
+</head>
+<body>
+  <!-- AUTH GATE -->
+  <div id="authScreen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="auth-badge">SAKEC Entrepreneurship &amp; Incubation Cell</span>
+        <h1>AI Ideation &amp; Pre-Incubation Hub</h1>
+        <p>Shah &amp; Anchor Kutchhi Engineering College, Mumbai — Aligned with NISP 2019 &amp; YUKTI-NIR</p>
+      </div>
+
+      <div class="auth-tabs">
+        <button class="auth-tab active" id="tabLoginBtn" onclick="switchAuthTab('login')">Sign In</button>
+        <button class="auth-tab" id="tabRegisterBtn" onclick="switchAuthTab('register')">Create Student Account</button>
+      </div>
+
+      <!-- Login Form -->
+      <form id="loginForm" onsubmit="handleLogin(event)">
+        <div class="field">
+          <label>Username or Email</label>
+          <input id="loginUsername" type="text" placeholder="e.g. student.demo or rohan.borgalli" required />
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input id="loginPassword" type="password" placeholder="Enter password" required />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;margin-top:6px;">Sign In to Ideation Hub</button>
+        <div class="demo-hint">
+          <strong>Quick Access:</strong><br>
+          • Student Demo: <code>student.demo</code> / <code>SakecIdea@2026</code><br>
+          • Faculty Incharge / E&amp;I Cell Admin: use your existing SAKEC TBI login (<code>rohan.borgalli</code>)
+        </div>
+      </form>
+
+      <!-- Student Self-Registration Form -->
+      <form id="registerForm" class="hidden" onsubmit="handleRegister(event)">
+        <div class="form-grid">
+          <div class="field">
+            <label>Full Name *</label>
+            <input id="regName" type="text" placeholder="Student Full Name" required />
+          </div>
+          <div class="field">
+            <label>College Email *</label>
+            <input id="regEmail" type="email" placeholder="name@sakec.ac.in" required />
+          </div>
+          <div class="field">
+            <label>Department *</label>
+            <select id="regDept"></select>
+          </div>
+          <div class="field">
+            <label>PRN / Roll Number</label>
+            <input id="regPrn" type="text" placeholder="e.g. 2024COMPS015" />
+          </div>
+          <div class="field">
+            <label>Year of Study</label>
+            <select id="regYear">
+              <option>FE (First Year)</option>
+              <option>SE (Second Year)</option>
+              <option selected>TE (Third Year)</option>
+              <option>BE (Final Year)</option>
+              <option>PG / Alumni</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Mobile Number</label>
+            <input id="regPhone" type="text" placeholder="+91 ..." />
+          </div>
+          <div class="field">
+            <label>Choose Username *</label>
+            <input id="regUsername" type="text" placeholder="e.g. aditi.sharma" required />
+          </div>
+          <div class="field">
+            <label>Create Password (min 6 chars) *</label>
+            <input id="regPassword" type="password" minlength="6" required />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-gold" style="width:100%;margin-top:6px;">Create Student Account &amp; Start Ideating</button>
+      </form>
+      <p id="authError" style="color:#b91c1c;font-size:12.5px;margin-top:10px;text-align:center;"></p>
+    </div>
+  </div>
+
+  <!-- MAIN APPLICATION -->
+  <div id="appShell" class="hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1>SAKEC TBI — AI Ideation &amp; Pre-Incubation Hub</h1>
+        <p>Entrepreneurship &amp; Incubation Cell • Market Research, AI Feasibility, Mentor Guidance &amp; TBI Sync</p>
+      </div>
+      <div class="topbar-right">
+        <a href="/" class="btn btn-outline btn-sm" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);">Main SAKEC TBI Portal</a>
+        <span id="userPill" class="user-pill"></span>
+        <button class="btn btn-gold btn-sm" onclick="logout()">Sign Out</button>
+      </div>
+    </header>
+
+    <nav class="nav-bar">
+      <button class="nav-btn active" data-tab="overview" onclick="switchTab('overview')">Overview &amp; Funnel</button>
+      <button class="nav-btn" data-tab="ideas" onclick="switchTab('ideas')">Idea Submission &amp; Portfolio</button>
+      <button class="nav-btn" data-tab="ai" onclick="switchTab('ai')">AI Market Research &amp; Prompt Studio</button>
+      <button class="nav-btn" data-tab="mentors" onclick="switchTab('mentors')">College &amp; Industry Mentors</button>
+      <button class="nav-btn" data-tab="preinc" onclick="switchTab('preinc')">Pre-Incubation &amp; TBI Progress Sync</button>
+      <button class="nav-btn" data-tab="report" onclick="switchTab('report')">E&amp;I Cell Analytics &amp; Report</button>
+    </nav>
+
+    <main class="container">
+      <!-- TAB 1: OVERVIEW -->
+      <section id="tab-overview">
+        <div class="kpi-grid" id="overviewKpis"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2>End-to-End Student Innovation Journey</h2>
+              <span id="tbiSyncBadge" class="badge badge-green">Live TBI Sync Ready</span>
+            </div>
+            <ol style="padding-left:18px;font-size:13.5px;color:#334155;">
+              <li><strong>Submit Structured Idea:</strong> Capture Problem, Solution, Domain, TRL (1-9), IP Potential &amp; Team aligned with NISP 2019 &amp; YUKTI-NIR.</li>
+              <li><strong>Run 6-Stage AI Market Research &amp; Feasibility:</strong> Use guided prompts to analyze TAM/SAM/SOM, Competitors, Technical Roadmap, Lean Canvas &amp; 100-point Feasibility Score.</li>
+              <li><strong>Connect with College &amp; Industry Mentors:</strong> Request domain guidance from SAKEC Faculty Mentors and Industry Founders/Patent Experts.</li>
+              <li><strong>Apply for SAKEC TBI Pre-Incubation:</strong> Upon Faculty Incharge approval, your venture is automatically inducted into the main SAKEC TBI Platform.</li>
+              <li><strong>Track Progress Live:</strong> Milestone and TRL updates logged here reflect automatically in the main SAKEC TBI Dashboard.</li>
+            </ol>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+              <button class="btn btn-primary" onclick="switchTab('ideas')">+ Submit New Innovative Idea</button>
+              <button class="btn btn-gold" onclick="switchTab('ai')">Open AI Prompt Studio</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Department &amp; TRL Snapshot</h2>
+            </div>
+            <div id="deptBreakdown"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Active Student Ideas</h2>
+            <button class="btn btn-outline btn-sm" onclick="refreshAll()">Refresh Data</button>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Code</th><th>Idea &amp; Domain</th><th>Innovator &amp; Dept</th><th>TRL</th><th>AI Score</th><th>Status</th><th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="overviewIdeasTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: IDEA SUBMISSION & PORTFOLIO -->
+      <section id="tab-ideas" class="hidden">
+        <div class="card">
+          <div class="card-header">
+            <h2>Submit New Innovative Idea (NISP 2019 &amp; YUKTI-NIR Format)</h2>
+            <span class="badge badge-gold">Auto-Scores 100-Pt Feasibility</span>
+          </div>
+          <form id="ideaForm" onsubmit="handleCreateIdea(event)">
+            <div class="form-grid">
+              <div class="field full">
+                <label>Innovation Title (Max 20 words) *</label>
+                <input id="ideaTitle" type="text" placeholder="e.g. SolarSmart — AI Micro-Grid Load Balancer for Campus Buildings" required />
+              </div>
+              <div class="field full">
+                <label>One-Line Tagline</label>
+                <input id="ideaTagline" type="text" placeholder="Short value proposition in one crisp sentence" />
+              </div>
+              <div class="field">
+                <label>Department *</label>
+                <select id="ideaDept"></select>
+              </div>
+              <div class="field">
+                <label>Sector / Domain Theme *</label>
+                <select id="ideaDomain"></select>
+              </div>
+              <div class="field">
+                <label>Innovation Type *</label>
+                <select id="ideaType"></select>
+              </div>
+              <div class="field">
+                <label>Developed As Part Of</label>
+                <select id="ideaDevAs">
+                  <option>Independent Student Innovation</option>
+                  <option>Academic Study Project</option>
+                  <option>Research / Industry Sponsored Project</option>
+                  <option>Hackathon / Innovation Challenge</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Technology Readiness Level (TRL 1-9)</label>
+                <select id="ideaTrl"></select>
+              </div>
+              <div class="field">
+                <label>IP / Patentable Component</label>
+                <select id="ideaIp">
+                  <option>Under Evaluation</option>
+                  <option>Yes — Patentable Hardware / Algorithm</option>
+                  <option>Yes — Copyright / Design / Trademark</option>
+                  <option>No — Business Model / Service Innovation</option>
+                </select>
+              </div>
+              <div class="field full">
+                <label>Problem Statement (Who faces this pain, how often, and why it matters) *</label>
+                <textarea id="ideaProblem" placeholder="Describe the real-world problem with concrete user pain points..." required></textarea>
+              </div>
+              <div class="field full">
+                <label>Proposed Solution &amp; Technology Stack *</label>
+                <textarea id="ideaSolution" placeholder="Explain how your product/service solves the problem and what technology powers it..." required></textarea>
+              </div>
+              <div class="field">
+                <label>Uniqueness &amp; Competitive Advantage</label>
+                <textarea id="ideaUniqueness" placeholder="What makes this 10x better, cheaper, or faster than current alternatives?"></textarea>
+              </div>
+              <div class="field">
+                <label>Target Customers / Early Adopters</label>
+                <textarea id="ideaCustomers" placeholder="Specific customer segment (e.g. Mumbai SMEs, FPOs, college students)..."></textarea>
+              </div>
+              <div class="field">
+                <label>Known Competitors / Current Alternatives</label>
+                <input id="ideaCompetitors" type="text" placeholder="Existing apps, manual workflows, or companies" />
+              </div>
+              <div class="field">
+                <label>Revenue Model (INR Pricing Idea)</label>
+                <input id="ideaRevenue" type="text" placeholder="e.g. SaaS INR 499/mo, Hardware + AMC, Commission" />
+              </div>
+              <div class="field">
+                <label>Prototype / Demo Video / OneDrive Link (Optional)</label>
+                <input id="ideaVideo" type="url" placeholder="https://..." />
+              </div>
+              <div class="field">
+                <label>Co-Founders / Team Members (Comma-separated names)</label>
+                <input id="ideaTeam" type="text" placeholder="e.g. Priya Shah, Kabir Mehta" />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary" style="margin-top:10px;">Save Idea &amp; Compute AI Feasibility Score</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Submitted Ideas Directory</h2>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr><th>Code</th><th>Title &amp; Tagline</th><th>Domain</th><th>TRL</th><th>Feasibility</th><th>IP</th><th>Status</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="allIdeasTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: AI MARKET RESEARCH & PROMPT STUDIO -->
+      <section id="tab-ai" class="hidden">
+        <div class="card">
+          <div class="card-header">
+            <h2>Integrated AI Market Research, Feasibility &amp; 6-Stage Prompt Studio</h2>
+            <span id="aiModeBadge" class="badge badge-navy">AI Engine Ready</span>
+          </div>
+          <div class="form-grid" style="align-items:end;">
+            <div class="field">
+              <label>Select Idea to Analyze</label>
+              <select id="aiIdeaSelect" onchange="loadAiStudioForIdea()"></select>
+            </div>
+            <div class="field">
+              <label>Optional Custom Question for AI Mentor</label>
+              <input id="aiCustomQuestion" type="text" placeholder="e.g. How should we price our pilot for Mumbai clinics?" />
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Left: 6-Stage Guided Prompt Framework -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Step-by-Step Guided Prompt Framework</h3>
+            </div>
+            <div id="stageCards" class="stage-grid"></div>
+            <div class="field">
+              <label>Auto-Generated Personalized Prompt (Ready to Run or Copy)</label>
+              <div id="activePromptBox" class="prompt-box">Select an idea above to generate tailored prompts.</div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;">
+              <button class="btn btn-primary" id="runAiBtn" onclick="runSelectedAiStage()">Run Integrated AI Analysis</button>
+              <button class="btn btn-outline" onclick="copyActivePrompt()">Copy Prompt</button>
+            </div>
+          </div>
+
+          <!-- Right: 100-Point Feasibility Rubric -->
+          <div class="card">
+            <div class="card-header">
+              <h3>100-Point Idea Feasibility Scorecard</h3>
+              <span id="feasTierBadge" class="badge badge-gold">—</span>
+            </div>
+            <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:12px;">
+              <span id="feasTotalScore" style="font-size:36px;font-weight:800;color:var(--navy);">0</span>
+              <span style="color:var(--muted);font-weight:600;">/ 100</span>
+            </div>
+            <p id="feasRecommendation" style="font-size:13px;color:var(--muted);margin-top:0;"></p>
+            <div id="feasBars"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>AI Market Research &amp; Feasibility Dossier Output</h3>
+            <span id="aiOutputMeta" style="font-size:12px;color:var(--muted);"></span>
+          </div>
+          <div id="aiOutputBox" class="ai-output">Select a stage and click "Run Integrated AI Analysis" to generate your tailored research brief.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Saved AI Research History for This Idea</h3>
+          </div>
+          <div id="aiHistoryList" style="font-size:13px;color:var(--muted);">No sessions yet.</div>
+        </div>
+      </section>
+
+      <!-- TAB 4: COLLEGE & INDUSTRY MENTORS -->
+      <section id="tab-mentors" class="hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2>Request College or Industry Mentor Guidance</h2>
+            </div>
+            <form onsubmit="handleMentorRequest(event)">
+              <div class="field">
+                <label>Your Idea *</label>
+                <select id="mrIdeaSelect" required></select>
+              </div>
+              <div class="field">
+                <label>Select College Faculty or Industry Mentor *</label>
+                <select id="mrMentorSelect" required></select>
+              </div>
+              <div class="field">
+                <label>Guidance Focus Area *</label>
+                <select id="mrFocus">
+                  <option>Market Research &amp; Customer Discovery</option>
+                  <option>Technical Architecture &amp; PoC Validation</option>
+                  <option>IPR / Patentability &amp; Prior-Art Search</option>
+                  <option>Business Model, Pricing &amp; Grant Funding</option>
+                  <option>Pre-Incubation Readiness &amp; Pitch Review</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Specific Questions / Support Needed *</label>
+                <textarea id="mrMessage" placeholder="Share where you need mentor help before Pre-Incubation..." required></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary">Send Mentorship Request</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>SAKEC College &amp; Industry Mentor Directory</h2>
+              <select id="mentorTypeFilter" onchange="renderMentorsTable()" style="padding:6px 10px;border-radius:6px;border:1px solid #cbd5e1;font-size:12.5px;">
+                <option value="ALL">All Mentors</option>
+                <option value="College Faculty">College Faculty Mentors</option>
+                <option value="Industry Mentor">Industry Mentors</option>
+              </select>
+            </div>
+            <div style="overflow-x:auto;max-height:360px;">
+              <table>
+                <thead><tr><th>Mentor</th><th>Category</th><th>Expertise</th><th>Availability</th></tr></thead>
+                <tbody id="mentorsTable"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Mentorship Requests &amp; Feedback Log</h2>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>Idea</th><th>Mentor</th><th>Focus Area</th><th>Status</th><th>Feedback / Action Items</th><th>Admin Action</th></tr></thead>
+              <tbody id="mentorRequestsTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: PRE-INCUBATION & TBI PROGRESS SYNC -->
+      <section id="tab-preinc" class="hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2>Apply for SAKEC TBI Pre-Incubation</h2>
+              <span class="badge badge-gold">Reflects in Main TBI Platform</span>
+            </div>
+            <p style="font-size:13px;color:var(--muted);margin-top:0;">
+              Once you have evaluated your idea feasibility and consulted mentors, submit your Pre-Incubation application. After Faculty Incharge approval, your venture is inducted directly into the main SAKEC TBI portal with its OneDrive checklist and Founder login.
+            </p>
+            <form onsubmit="handleApplyPreInc(event)">
+              <div class="field">
+                <label>Select Idea *</label>
+                <select id="preIncIdeaSelect" required></select>
+              </div>
+              <div class="field">
+                <label>Pre-Incubation Goals &amp; Support Needed (6-Month Plan) *</label>
+                <textarea id="preIncSop" placeholder="Lab/workspace needs, prototype milestone, mentor support, IPR filing goal..." required></textarea>
+              </div>
+              <button type="submit" class="btn btn-gold">Submit Pre-Incubation Application</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Log Student Progress (Auto-Syncs to Main TBI)</h2>
+              <span class="badge badge-green">Live Sync</span>
+            </div>
+            <form onsubmit="handleLogProgress(event)">
+              <div class="field">
+                <label>Select Idea / Pre-Incubated Venture *</label>
+                <select id="progIdeaSelect" onchange="loadProgressLogs()" required></select>
+              </div>
+              <div class="form-grid">
+                <div class="field">
+                  <label>Milestone Achieved *</label>
+                  <input id="progTitle" type="text" placeholder="e.g. Completed Working PoC & 15 User Interviews" required />
+                </div>
+                <div class="field">
+                  <label>Updated TRL Level</label>
+                  <select id="progTrl"></select>
+                </div>
+                <div class="field">
+                  <label>Current Stage</label>
+                  <select id="progStage">
+                    <option>Ideation</option>
+                    <option selected>Prototype</option>
+                    <option>MVP</option>
+                    <option>Pilot / Early Traction</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Pilot / Active Users</label>
+                  <input id="progUsers" type="number" min="0" value="0" />
+                </div>
+              </div>
+              <div class="field">
+                <label>Evidence / OneDrive / Demo URL</label>
+                <input id="progEvidence" type="url" placeholder="https://sakec-my.sharepoint.com/..." />
+              </div>
+              <div class="field">
+                <label>Progress Summary *</label>
+                <textarea id="progSummary" placeholder="Describe key outcomes, metrics, and next 30-day plan..." required></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary">Save Progress &amp; Sync to Main TBI</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Pre-Incubation Pipeline &amp; Faculty Incharge Induction Queue</h2>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>Code</th><th>Idea</th><th>Innovator</th><th>Feasibility</th><th>Status</th><th>Main TBI Link</th><th>Action</th></tr></thead>
+              <tbody id="preIncQueueTable"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Progress Timeline for Selected Idea</h3>
+          </div>
+          <div id="progressLogsBox" style="font-size:13px;color:var(--muted);">Select an idea above to view progress logs.</div>
+        </div>
+      </section>
+
+      <!-- TAB 6: E&I CELL ANALYTICS & REPORT -->
+      <section id="tab-report" class="hidden">
+        <div class="card">
+          <div class="card-header">
+            <h2>Entrepreneurship &amp; Incubation Cell — Institutional Innovation Report</h2>
+            <button class="btn btn-primary" onclick="openOfficialReport()">Open Printable Official PDF Report</button>
+          </div>
+          <p style="font-size:13.5px;color:var(--muted);">
+            Generates a consolidated official report covering department-wise student innovation participation, TRL 1-9 maturity progression, AI feasibility benchmarks, IPR/patent pipeline, College &amp; Industry mentorship logs, and Pre-Incubation induction outcomes into SAKEC TBI.
+          </p>
+          <div id="reportSummaryBox"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      SAKEC Technology Business Incubator (TBI) &amp; Entrepreneurship and Incubation Cell • Shah &amp; Anchor Kutchhi Engineering College, Mumbai<br>
+      <strong>Developed by Dr. Rohan Appasaheb Borgalli</strong>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/ideation.js"></script>
+</body>
+</html>

@@ -1,0 +1,634 @@
+/* SAKEC TBI & E&I Cell — AI Ideation & Pre-Incubation Hub Client Logic
+   Zero external dependencies. Talks to `/api/ideation/*`.
+   Developed by Dr. Rohan Appasaheb Borgalli */
+
+const STATE = {
+  token: localStorage.getItem("sakec_ideation_token") || "",
+  user: null,
+  meta: null,
+  dashboard: null,
+  ideas: [],
+  mentors: [],
+  mentorRequests: [],
+  currentPrompts: [],
+  selectedStageId: "stage_1_problem",
+};
+
+function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.classList.add("hidden"), 3400);
+}
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+  if (STATE.token) headers["Authorization"] = "Bearer " + STATE.token;
+  const res = await fetch(path, Object.assign({}, opts, { headers }));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function isAdmin() {
+  return STATE.user && ["admin", "faculty_incharge", "authority"].includes(STATE.user.role);
+}
+
+function switchAuthTab(tab) {
+  document.getElementById("tabLoginBtn").classList.toggle("active", tab === "login");
+  document.getElementById("tabRegisterBtn").classList.toggle("active", tab === "register");
+  document.getElementById("loginForm").classList.toggle("hidden", tab !== "login");
+  document.getElementById("registerForm").classList.toggle("hidden", tab !== "register");
+  document.getElementById("authError").textContent = "";
+}
+
+async function loadMeta() {
+  STATE.meta = await api("/api/ideation/meta");
+  const fillSelect = (id, list) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = list.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+  };
+  fillSelect("regDept", STATE.meta.departments);
+  fillSelect("ideaDept", STATE.meta.departments);
+  fillSelect("ideaDomain", STATE.meta.domain_themes);
+  fillSelect("ideaType", STATE.meta.innovation_types);
+
+  const trlOpts = Object.entries(STATE.meta.trl_definitions)
+    .map(([k, v]) => `<option value="${k}" ${k === "2" ? "selected" : ""}>${esc(v)}</option>`)
+    .join("");
+  document.getElementById("ideaTrl").innerHTML = trlOpts;
+  document.getElementById("progTrl").innerHTML = trlOpts;
+
+  const aiBadge = document.getElementById("aiModeBadge");
+  if (aiBadge) {
+    aiBadge.textContent = STATE.meta.gemini_live_enabled
+      ? "Gemini Live AI Connected"
+      : "SAKEC Built-in AI Feasibility Engine";
+  }
+}
+
+async function handleLogin(ev) {
+  ev.preventDefault();
+  document.getElementById("authError").textContent = "";
+  try {
+    const res = await api("/api/ideation/login", {
+      method: "POST",
+      body: JSON.stringify({
+        username: document.getElementById("loginUsername").value.trim(),
+        password: document.getElementById("loginPassword").value,
+      }),
+    });
+    STATE.token = res.token;
+    STATE.user = res.user;
+    localStorage.setItem("sakec_ideation_token", STATE.token);
+    enterApp();
+  } catch (err) {
+    document.getElementById("authError").textContent = err.message;
+  }
+}
+
+async function handleRegister(ev) {
+  ev.preventDefault();
+  document.getElementById("authError").textContent = "";
+  try {
+    const res = await api("/api/ideation/register", {
+      method: "POST",
+      body: JSON.stringify({
+        full_name: document.getElementById("regName").value.trim(),
+        email: document.getElementById("regEmail").value.trim(),
+        department: document.getElementById("regDept").value,
+        prn: document.getElementById("regPrn").value.trim(),
+        academic_year_study: document.getElementById("regYear").value,
+        phone: document.getElementById("regPhone").value.trim(),
+        username: document.getElementById("regUsername").value.trim(),
+        password: document.getElementById("regPassword").value,
+      }),
+    });
+    STATE.token = res.token;
+    STATE.user = res.user;
+    localStorage.setItem("sakec_ideation_token", STATE.token);
+    showToast("Student account created! Welcome to SAKEC AI Ideation Hub.");
+    enterApp();
+  } catch (err) {
+    document.getElementById("authError").textContent = err.message;
+  }
+}
+
+function logout() {
+  STATE.token = "";
+  STATE.user = null;
+  localStorage.removeItem("sakec_ideation_token");
+  document.getElementById("appShell").classList.add("hidden");
+  document.getElementById("authScreen").classList.remove("hidden");
+}
+
+function switchTab(tabId) {
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tabId);
+  });
+  ["overview", "ideas", "ai", "mentors", "preinc", "report"].forEach((id) => {
+    document.getElementById("tab-" + id).classList.toggle("hidden", id !== tabId);
+  });
+  if (tabId === "ai") loadAiStudioForIdea();
+  if (tabId === "preinc") loadProgressLogs();
+}
+
+async function enterApp() {
+  document.getElementById("authScreen").classList.add("hidden");
+  document.getElementById("appShell").classList.remove("hidden");
+  const roleLabel = isAdmin() ? "Faculty Incharge / Admin" : "Student Innovator";
+  document.getElementById("userPill").textContent = `${STATE.user.full_name} (${roleLabel})`;
+  await refreshAll();
+}
+
+async function refreshAll() {
+  try {
+    const [dash, ideasRes, mentorsRes, reqsRes] = await Promise.all([
+      api("/api/ideation/dashboard"),
+      api("/api/ideation/ideas"),
+      api("/api/ideation/mentors"),
+      api("/api/ideation/mentor-requests"),
+    ]);
+    STATE.dashboard = dash;
+    STATE.ideas = ideasRes.ideas || [];
+    STATE.mentors = mentorsRes.mentors || [];
+    STATE.mentorRequests = reqsRes.requests || [];
+
+    renderOverview();
+    renderIdeasTables();
+    populateIdeaDropdowns();
+    renderMentorsTable();
+    renderMentorRequests();
+    renderPreIncQueue();
+    renderReportSummary();
+  } catch (err) {
+    showToast("Error loading data: " + err.message);
+  }
+}
+
+function statusBadge(idea) {
+  if (idea.linked_startup_id) return `<span class="badge badge-green">Live in Main TBI (#${idea.linked_startup_id})</span>`;
+  if (idea.status === "Pre-Incubation Applied") return `<span class="badge badge-gold">Pre-Incubation Applied</span>`;
+  if (idea.status === "Mentor Assigned") return `<span class="badge badge-navy">Mentor Assigned</span>`;
+  if (idea.status === "AI Evaluated") return `<span class="badge badge-navy">AI Evaluated</span>`;
+  return `<span class="badge badge-warn">${esc(idea.status || "Draft")}</span>`;
+}
+
+function renderOverview() {
+  const s = STATE.dashboard.summary;
+  document.getElementById("overviewKpis").innerHTML = `
+    <div class="kpi-card"><div class="kpi-val">${s.total_ideas}</div><div class="kpi-lbl">Structured Ideas</div></div>
+    <div class="kpi-card"><div class="kpi-val">${s.avg_feasibility_score}/100</div><div class="kpi-lbl">Avg. AI Feasibility Score</div></div>
+    <div class="kpi-card"><div class="kpi-val">${s.ai_research_runs}</div><div class="kpi-lbl">AI Research Runs</div></div>
+    <div class="kpi-card"><div class="kpi-val">${s.active_mentors}</div><div class="kpi-lbl">College &amp; Industry Mentors</div></div>
+    <div class="kpi-card"><div class="kpi-val">${s.synced_to_main_tbi}</div><div class="kpi-lbl">Inducted to Main SAKEC TBI</div></div>
+  `;
+  const syncBadge = document.getElementById("tbiSyncBadge");
+  syncBadge.textContent = s.main_tbi_connected
+    ? "Connected to Main SAKEC TBI DB"
+    : "Standalone Mode (Set SAKEC_DB_PATH to sync)";
+
+  const depts = Object.entries(STATE.dashboard.department_breakdown || {});
+  document.getElementById("deptBreakdown").innerHTML = depts.length
+    ? depts
+        .map(
+          ([d, cnt]) =>
+            `<div class="score-bar-row">
+              <div class="score-bar-top"><span>${esc(d)}</span><span>${cnt} idea(s)</span></div>
+              <div class="score-track"><div class="score-fill" style="width:${Math.min(100, cnt * 25)}%"></div></div>
+            </div>`
+        )
+        .join("")
+    : `<p style="color:var(--muted);font-size:13px;">Submit your first idea to see department &amp; TRL analytics.</p>`;
+
+  const rows = STATE.ideas.slice(0, 8);
+  document.getElementById("overviewIdeasTable").innerHTML = rows.length
+    ? rows
+        .map(
+          (i) => `<tr>
+            <td><code>${esc(i.idea_code)}</code></td>
+            <td><strong>${esc(i.title)}</strong><br><small style="color:var(--muted);">${esc(i.domain_theme)}</small></td>
+            <td>${esc(i.student_name)}<br><small style="color:var(--muted);">${esc(i.department)}</small></td>
+            <td>TRL ${i.trl_level}</td>
+            <td><strong>${i.feasibility_score}/100</strong></td>
+            <td>${statusBadge(i)}</td>
+            <td><button class="btn btn-outline btn-sm" onclick="openAiForIdea(${i.id})">AI Studio</button></td>
+          </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="7" style="color:var(--muted);">No ideas submitted yet.</td></tr>`;
+}
+
+function renderIdeasTables() {
+  document.getElementById("allIdeasTable").innerHTML = STATE.ideas.length
+    ? STATE.ideas
+        .map(
+          (i) => `<tr>
+            <td><code>${esc(i.idea_code)}</code></td>
+            <td><strong>${esc(i.title)}</strong><br><small style="color:var(--muted);">${esc(i.tagline || i.problem_statement.slice(0, 80))}</small></td>
+            <td>${esc(i.domain_theme)}</td>
+            <td>TRL ${i.trl_level}</td>
+            <td><strong>${i.feasibility_score}/100</strong></td>
+            <td>${esc(i.ip_potential)}</td>
+            <td>${statusBadge(i)}</td>
+            <td><button class="btn btn-primary btn-sm" onclick="openAiForIdea(${i.id})">Analyze with AI</button></td>
+          </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="8" style="color:var(--muted);">No ideas yet. Fill the form above to submit your first idea.</td></tr>`;
+}
+
+function populateIdeaDropdowns() {
+  const opts = STATE.ideas
+    .map((i) => `<option value="${i.id}">[${esc(i.idea_code)}] ${esc(i.title)}</option>`)
+    .join("");
+  ["aiIdeaSelect", "mrIdeaSelect", "preIncIdeaSelect", "progIdeaSelect"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = opts || `<option value="">No ideas submitted yet</option>`;
+    if (prev && STATE.ideas.some((x) => String(x.id) === String(prev))) el.value = prev;
+  });
+
+  const mSel = document.getElementById("mrMentorSelect");
+  if (mSel) {
+    mSel.innerHTML = STATE.mentors
+      .map((m) => `<option value="${m.id}">[${esc(m.mentor_type)}] ${esc(m.full_name)} — ${esc(m.department_or_sector)}</option>`)
+      .join("");
+  }
+}
+
+async function handleCreateIdea(ev) {
+  ev.preventDefault();
+  const teamRaw = document.getElementById("ideaTeam").value.trim();
+  const teamArr = [{ name: STATE.user.full_name, role: "Team Lead", dept: STATE.user.department || "" }];
+  if (teamRaw) {
+    teamRaw.split(",").forEach((n) => {
+      if (n.trim()) teamArr.push({ name: n.trim(), role: "Co-Founder / Member", dept: document.getElementById("ideaDept").value });
+    });
+  }
+  try {
+    const res = await api("/api/ideation/ideas", {
+      method: "POST",
+      body: JSON.stringify({
+        title: document.getElementById("ideaTitle").value.trim(),
+        tagline: document.getElementById("ideaTagline").value.trim(),
+        department: document.getElementById("ideaDept").value,
+        domain_theme: document.getElementById("ideaDomain").value,
+        innovation_type: document.getElementById("ideaType").value,
+        developed_as: document.getElementById("ideaDevAs").value,
+        trl_level: Number(document.getElementById("ideaTrl").value),
+        ip_potential: document.getElementById("ideaIp").value,
+        problem_statement: document.getElementById("ideaProblem").value.trim(),
+        proposed_solution: document.getElementById("ideaSolution").value.trim(),
+        uniqueness: document.getElementById("ideaUniqueness").value.trim(),
+        target_customers: document.getElementById("ideaCustomers").value.trim(),
+        competitors: document.getElementById("ideaCompetitors").value.trim(),
+        revenue_model: document.getElementById("ideaRevenue").value.trim(),
+        video_prototype_url: document.getElementById("ideaVideo").value.trim(),
+        team_members: teamArr,
+      }),
+    });
+    document.getElementById("ideaForm").reset();
+    showToast(`Idea saved (${res.idea.idea_code})! Initial Feasibility Score: ${res.feasibility.total_score}/100`);
+    await refreshAll();
+    openAiForIdea(res.idea.id);
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+function openAiForIdea(ideaId) {
+  document.getElementById("aiIdeaSelect").value = String(ideaId);
+  switchTab("ai");
+}
+
+async function loadAiStudioForIdea() {
+  const ideaId = document.getElementById("aiIdeaSelect").value;
+  if (!ideaId) return;
+  try {
+    const data = await api(`/api/ideation/ideas/${ideaId}/prompts`);
+    STATE.currentPrompts = data.prompts || [];
+    renderStageCards();
+    renderFeasibility(data.feasibility);
+    renderAiHistory(data.sessions || []);
+    selectStage(STATE.selectedStageId);
+  } catch (err) {
+    showToast("Error loading AI Studio: " + err.message);
+  }
+}
+
+function renderStageCards() {
+  document.getElementById("stageCards").innerHTML = STATE.currentPrompts
+    .map(
+      (s) => `<div class="stage-card ${s.stage_id === STATE.selectedStageId ? "active" : ""}" onclick="selectStage('${s.stage_id}')">
+        <div class="stage-num">Stage ${s.step_number} • ${esc(s.framework)}</div>
+        <div class="stage-title">${esc(s.title)}</div>
+        <div class="stage-sub">${esc(s.subtitle)}</div>
+      </div>`
+    )
+    .join("");
+}
+
+function selectStage(stageId) {
+  STATE.selectedStageId = stageId;
+  renderStageCards();
+  const st = STATE.currentPrompts.find((x) => x.stage_id === stageId) || STATE.currentPrompts[0];
+  if (st) {
+    document.getElementById("activePromptBox").textContent = st.prompt;
+  }
+}
+
+function copyActivePrompt() {
+  const txt = document.getElementById("activePromptBox").textContent;
+  navigator.clipboard?.writeText(txt);
+  showToast("Guided prompt copied to clipboard!");
+}
+
+function renderFeasibility(f) {
+  if (!f) return;
+  document.getElementById("feasTotalScore").textContent = f.total_score;
+  document.getElementById("feasTierBadge").textContent = f.readiness_tier;
+  document.getElementById("feasRecommendation").textContent = `${f.trl_label}. ${f.recommendation}`;
+  document.getElementById("feasBars").innerHTML = (f.dimensions || [])
+    .map((d) => {
+      const pct = Math.round((d.score / d.max) * 100);
+      return `<div class="score-bar-row">
+        <div class="score-bar-top"><span>${esc(d.name)}</span><span>${d.score} / ${d.max}</span></div>
+        <div class="score-track"><div class="score-fill" style="width:${pct}%"></div></div>
+      </div>`;
+    })
+    .join("");
+}
+
+async function runSelectedAiStage() {
+  const ideaId = document.getElementById("aiIdeaSelect").value;
+  if (!ideaId) return showToast("Submit or select an idea first.");
+  const btn = document.getElementById("runAiBtn");
+  btn.disabled = true;
+  btn.textContent = "Running AI Research...";
+  try {
+    const res = await api(`/api/ideation/ideas/${ideaId}/ai-evaluate`, {
+      method: "POST",
+      body: JSON.stringify({
+        stage_id: STATE.selectedStageId,
+        custom_question: document.getElementById("aiCustomQuestion").value.trim(),
+      }),
+    });
+    document.getElementById("aiOutputMeta").textContent = `${res.stage_title} • ${res.ai_mode}`;
+    document.getElementById("aiOutputBox").textContent = res.analysis_markdown;
+    renderFeasibility(res.feasibility);
+    showToast(`AI ${res.stage_title} complete & saved!`);
+    await refreshAll();
+    await loadAiStudioForIdea();
+  } catch (err) {
+    showToast("AI Error: " + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Run Integrated AI Analysis";
+  }
+}
+
+function renderAiHistory(sessions) {
+  const box = document.getElementById("aiHistoryList");
+  if (!sessions.length) {
+    box.innerHTML = "No saved AI research sessions yet for this idea.";
+    return;
+  }
+  box.innerHTML = sessions
+    .map(
+      (s) => `<details style="margin-bottom:8px;border:1px solid var(--border);border-radius:7px;padding:10px;background:#fff;">
+        <summary style="cursor:pointer;font-weight:600;color:var(--navy);">
+          ${esc(s.stage_title)} — Score: ${s.feasibility_score}/100 <small style="color:var(--muted);">(${esc(s.ai_mode)}, ${esc(s.created_at.slice(0, 10))})</small>
+        </summary>
+        <div class="ai-output" style="margin-top:8px;">${esc(s.analysis_markdown)}</div>
+      </details>`
+    )
+    .join("");
+}
+
+function renderMentorsTable() {
+  const f = document.getElementById("mentorTypeFilter").value;
+  const list = STATE.mentors.filter((m) => f === "ALL" || m.mentor_type === f);
+  document.getElementById("mentorsTable").innerHTML = list
+    .map(
+      (m) => `<tr>
+        <td><strong>${esc(m.full_name)}</strong><br><small style="color:var(--muted);">${esc(m.designation)} • ${esc(m.organization)}</small></td>
+        <td><span class="badge ${m.mentor_type === "Industry Mentor" ? "badge-gold" : "badge-navy"}">${esc(m.mentor_type)}</span></td>
+        <td style="font-size:12px;">${esc(m.expertise_areas)}</td>
+        <td style="font-size:12px;">${esc(m.availability)}</td>
+      </tr>`
+    )
+    .join("");
+}
+
+async function handleMentorRequest(ev) {
+  ev.preventDefault();
+  try {
+    await api("/api/ideation/mentor-requests", {
+      method: "POST",
+      body: JSON.stringify({
+        idea_id: Number(document.getElementById("mrIdeaSelect").value),
+        mentor_id: Number(document.getElementById("mrMentorSelect").value),
+        focus_area: document.getElementById("mrFocus").value,
+        student_message: document.getElementById("mrMessage").value.trim(),
+      }),
+    });
+    document.getElementById("mrMessage").value = "";
+    showToast("Mentor guidance request submitted!");
+    await refreshAll();
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+function renderMentorRequests() {
+  document.getElementById("mentorRequestsTable").innerHTML = STATE.mentorRequests.length
+    ? STATE.mentorRequests
+        .map(
+          (r) => `<tr>
+            <td><strong>${esc(r.idea_title)}</strong><br><small>${esc(r.idea_code)}</small></td>
+            <td>${esc(r.mentor_name)}<br><small>${esc(r.mentor_type)}</small></td>
+            <td>${esc(r.focus_area)}<br><small style="color:var(--muted);">${esc(r.student_message)}</small></td>
+            <td><span class="badge ${r.status === "Session Completed" ? "badge-green" : "badge-warn"}">${esc(r.status)}</span></td>
+            <td style="font-size:12px;">${esc(r.mentor_feedback || "Awaiting mentor review")}${r.action_items ? `<br><strong>Next:</strong> ${esc(r.action_items)}` : ""}</td>
+            <td>${
+              isAdmin()
+                ? `<button class="btn btn-outline btn-sm" onclick="logMentorFeedback(${r.id})">Log Feedback</button>`
+                : "—"
+            }</td>
+          </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="6" style="color:var(--muted);">No mentor requests yet.</td></tr>`;
+}
+
+async function logMentorFeedback(reqId) {
+  const feedback = prompt("Enter Mentor Session Feedback / Evaluation:");
+  if (!feedback) return;
+  const actions = prompt("Enter Next Action Items for Student Team:", "Complete 15 user interviews and prepare Pre-Incubation pitch") || "";
+  try {
+    await api(`/api/ideation/mentor-requests/${reqId}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        status: "Session Completed",
+        mentor_feedback: feedback,
+        action_items: actions,
+        readiness_rating: 4,
+      }),
+    });
+    showToast("Mentor feedback recorded & synced!");
+    await refreshAll();
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+async function handleApplyPreInc(ev) {
+  ev.preventDefault();
+  const ideaId = document.getElementById("preIncIdeaSelect").value;
+  if (!ideaId) return;
+  try {
+    const res = await api(`/api/ideation/ideas/${ideaId}/apply-preincubation`, {
+      method: "POST",
+      body: JSON.stringify({ statement_of_purpose: document.getElementById("preIncSop").value.trim() }),
+    });
+    document.getElementById("preIncSop").value = "";
+    showToast(res.message);
+    await refreshAll();
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+async function promoteIdeaToTbi(ideaId) {
+  if (!confirm("Approve this idea for SAKEC TBI Pre-Incubation and sync it directly into the main SAKEC TBI Platform?")) return;
+  try {
+    const res = await api(`/api/ideation/ideas/${ideaId}/promote`, { method: "POST", body: "{}" });
+    showToast(res.message || res.reason || "Updated!");
+    await refreshAll();
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+function renderPreIncQueue() {
+  document.getElementById("preIncQueueTable").innerHTML = STATE.ideas.length
+    ? STATE.ideas
+        .map(
+          (i) => `<tr>
+            <td><code>${esc(i.idea_code)}</code></td>
+            <td><strong>${esc(i.title)}</strong></td>
+            <td>${esc(i.student_name)}<br><small>${esc(i.department)}</small></td>
+            <td><strong>${i.feasibility_score}/100</strong> (TRL ${i.trl_level})</td>
+            <td>${statusBadge(i)}</td>
+            <td>${i.linked_startup_id ? `<span class="badge badge-green">Synced TBI #${i.linked_startup_id}</span>` : "Not Yet Inducted"}</td>
+            <td>${
+              isAdmin() && !i.linked_startup_id
+                ? `<button class="btn btn-success btn-sm" onclick="promoteIdeaToTbi(${i.id})">Approve &amp; Sync to Main TBI</button>`
+                : i.linked_startup_id
+                ? `<span style="color:var(--success);font-size:12px;font-weight:600;">Active in Main TBI</span>`
+                : `<span style="color:var(--muted);font-size:12px;">Awaiting Incharge Review</span>`
+            }</td>
+          </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="7">No ideas in pipeline.</td></tr>`;
+}
+
+async function handleLogProgress(ev) {
+  ev.preventDefault();
+  const ideaId = document.getElementById("progIdeaSelect").value;
+  if (!ideaId) return;
+  try {
+    const res = await api(`/api/ideation/ideas/${ideaId}/progress`, {
+      method: "POST",
+      body: JSON.stringify({
+        milestone_title: document.getElementById("progTitle").value.trim(),
+        trl_level: Number(document.getElementById("progTrl").value),
+        stage_label: document.getElementById("progStage").value,
+        active_users: Number(document.getElementById("progUsers").value || 0),
+        evidence_url: document.getElementById("progEvidence").value.trim(),
+        summary: document.getElementById("progSummary").value.trim(),
+      }),
+    });
+    document.getElementById("progTitle").value = "";
+    document.getElementById("progSummary").value = "";
+    document.getElementById("progEvidence").value = "";
+    showToast(res.message);
+    await refreshAll();
+    await loadProgressLogs();
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+async function loadProgressLogs() {
+  const ideaId = document.getElementById("progIdeaSelect").value;
+  const box = document.getElementById("progressLogsBox");
+  if (!ideaId) {
+    box.textContent = "No idea selected.";
+    return;
+  }
+  try {
+    const res = await api(`/api/ideation/ideas/${ideaId}/progress`);
+    const logs = res.progress_logs || [];
+    box.innerHTML = logs.length
+      ? logs
+          .map(
+            (l) => `<div style="border-left:3px solid var(--gold);padding:8px 12px;margin-bottom:10px;background:#f8fafc;border-radius:6px;">
+              <strong>${esc(l.milestone_title)}</strong>
+              <span class="badge badge-navy">TRL ${l.trl_level}</span>
+              <span class="badge ${l.synced_to_tbi ? "badge-green" : "badge-warn"}">${l.synced_to_tbi ? "Synced to Main TBI" : "Ideation Hub"}</span>
+              <div style="font-size:12.5px;color:#334155;margin-top:4px;">${esc(l.summary)}</div>
+              <small style="color:var(--muted);">Logged by ${esc(l.logged_by)} on ${esc(l.created_at.slice(0, 10))} • Pilot Users: ${l.active_users}</small>
+            </div>`
+          )
+          .join("")
+      : "No progress milestones logged for this idea yet.";
+  } catch (err) {
+    box.textContent = "Could not load progress logs.";
+  }
+}
+
+function renderReportSummary() {
+  const s = STATE.dashboard.summary;
+  document.getElementById("reportSummaryBox").innerHTML = `
+    <div class="kpi-grid" style="margin-top:14px;">
+      <div class="kpi-card"><div class="kpi-val">${s.total_ideas}</div><div class="kpi-lbl">Total Student Ideas</div></div>
+      <div class="kpi-card"><div class="kpi-val">${s.avg_feasibility_score}/100</div><div class="kpi-lbl">Avg. Feasibility Score</div></div>
+      <div class="kpi-card"><div class="kpi-val">${s.pre_incubation_pipeline}</div><div class="kpi-lbl">Pre-Incubation Applications</div></div>
+      <div class="kpi-card"><div class="kpi-val">${s.synced_to_main_tbi}</div><div class="kpi-lbl">Synced to SAKEC TBI</div></div>
+    </div>
+  `;
+}
+
+function openOfficialReport() {
+  window.open(`/api/ideation/report?token=${encodeURIComponent(STATE.token)}`, "_blank");
+}
+
+// Bootstrap
+(async function init() {
+  try {
+    await loadMeta();
+    if (STATE.token) {
+      const me = await api("/api/ideation/me");
+      STATE.user = me.user;
+      enterApp();
+    }
+  } catch (e) {
+    logout();
+  }
+})();
