@@ -9,7 +9,7 @@ Features:
 - Full JSON Backup & Restore for Render Free Tier safety
 Developed by Dr. Rohan Appasaheb Borgalli
 """
-
+import ideation_server
 import http.server
 import json
 import urllib.parse
@@ -300,6 +300,8 @@ class SAKECTBIRequestHandler(http.server.BaseHTTPRequestHandler):
 </html>"""
 
     def do_GET(self):
+        if ideation_server.handle_ideation_request(self, self.command):
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
