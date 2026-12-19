@@ -1416,6 +1416,30 @@ def handle_ideation_api(handler, method: str, parsed) -> bool:
                 _send_json(handler, sync_res)
                 return True
 
+            if action == "reject" and method == "POST":
+                if not _is_admin(user):
+                    _send_json(handler, {"error": "Only Admin / Faculty Incharge can update verification status."}, 403)
+                    return True
+                body = _read_json_body(handler)
+                remarks = (body.get("remarks") or "Needs refinement before Pre-Incubation induction.").strip()
+                now = datetime.utcnow().isoformat() + "Z"
+                conn.execute(
+                    "UPDATE student_ideas SET status='Needs Revision', verification_status='Needs Revision', verifier_remarks=?, updated_at=? WHERE id=?",
+                    (remarks, now, idea_id),
+                )
+                conn.commit()
+                _send_json(handler, {"ok": True, "message": "Idea marked as Needs Revision with feedback."})
+                return True
+
+            if (action == "delete" and method == "POST") or (action is None and method == "DELETE"):
+                if not _is_admin(user):
+                    _send_json(handler, {"error": "Only Admin / Faculty Incharge can delete ideas."}, 403)
+                    return True
+                conn.execute("DELETE FROM student_ideas WHERE id=?", (idea_id,))
+                conn.commit()
+                _send_json(handler, {"ok": True, "message": f"Deleted idea {idea['idea_code']} ({idea['title']})."})
+                return True
+
             if action == "progress":
                 if method == "GET":
                     logs = [
@@ -1497,7 +1521,51 @@ def handle_ideation_api(handler, method: str, parsed) -> bool:
                     (full_name, mentor_type, org, desig, sector, expertise, email, avail, now),
                 )
                 conn.commit()
-                _send_json(handler, {"id": cur.lastrowid, "ok": True}, 201)
+                _send_json(handler, {"id": cur.lastrowid, "ok": True, "message": f"Mentor '{full_name}' added."}, 201)
+                return True
+        finally:
+            conn.close()
+
+    # 7b. Single Mentor Edit / Delete (Admin only — supports both PUT/DELETE and POST /update or /delete)
+    m_mentor = re.match(r"^/api/ideation/mentors/(\d+)(?:/(update|delete))?$", path)
+    if m_mentor:
+        mentor_id = int(m_mentor.group(1))
+        m_act = m_mentor.group(2)
+        if not _is_admin(user):
+            _send_json(handler, {"error": "Only Admin / Faculty Incharge can edit or remove mentors."}, 403)
+            return True
+        conn = get_conn()
+        try:
+            existing = conn.execute("SELECT * FROM mentor_directory WHERE id=?", (mentor_id,)).fetchone()
+            if not existing:
+                _send_json(handler, {"error": "Mentor not found."}, 404)
+                return True
+
+            if (m_act == "delete" and method == "POST") or (m_act is None and method == "DELETE"):
+                conn.execute("UPDATE mentor_directory SET active=0 WHERE id=?", (mentor_id,))
+                conn.commit()
+                _send_json(handler, {"ok": True, "message": f"Mentor '{existing['full_name']}' removed from active directory."})
+                return True
+
+            if (m_act == "update" and method == "POST") or (m_act is None and method == "PUT"):
+                body = _read_json_body(handler)
+                full_name = (body.get("full_name") or existing["full_name"]).strip()
+                mentor_type = (body.get("mentor_type") or existing["mentor_type"]).strip()
+                org = (body.get("organization") or existing["organization"]).strip()
+                desig = (body.get("designation") or existing["designation"]).strip()
+                sector = (body.get("department_or_sector") or existing["department_or_sector"]).strip()
+                expertise = (body.get("expertise_areas") or existing["expertise_areas"]).strip()
+                email = (body.get("email") or existing["email"]).strip()
+                avail = (body.get("availability") or existing["availability"]).strip()
+                conn.execute(
+                    """UPDATE mentor_directory
+                       SET full_name=?, mentor_type=?, organization=?, designation=?,
+                           department_or_sector=?, expertise_areas=?, email=?, availability=?
+                       WHERE id=?""",
+                    (full_name, mentor_type, org, desig, sector, expertise, email, avail, mentor_id),
+                )
+                conn.commit()
+                _send_json(handler, {"ok": True, "message": f"Mentor '{full_name}' updated successfully."})
                 return True
         finally:
             conn.close()
