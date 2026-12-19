@@ -452,12 +452,36 @@ async function callBrowserDirectAI(promptText, cfg) {
   if (!url.endsWith("/chat/completions") && !url.endsWith("/completions")) {
     url = url.replace(/\/+$/, "") + "/chat/completions";
   }
-  const models = prov === "groq"
-    ? [...new Set([cfg.model || "llama-3.3-70b-versatile", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"].filter(Boolean))]
-    : [cfg.model || AI_DEFAULT_MODELS[prov] || "gpt-4o-mini"];
+  // Helper: discover live chat models enabled on this API key via GET /models
+  async function discoverLiveModels() {
+    try {
+      const modelsUrl = url.replace(/\/chat\/completions$/i, "/models").replace(/\/completions$/i, "/models");
+      const mr = await fetch(modelsUrl, { headers: { "Authorization": `Bearer ${key}` } });
+      if (!mr.ok) return [];
+      const mdata = await mr.json().catch(() => ({}));
+      const skip = /whisper|tts|playai|guard|embed|moderation|audio|vision-preview|orpheus|safeguard/i;
+      const ids = (mdata.data || [])
+        .map((m) => m.id)
+        .filter((id) => id && !skip.test(id));
+      // Prefer strong general-purpose instruct/chat models first
+      ids.sort((a, b) => {
+        const score = (x) =>
+          (/llama-3\.3|gpt-oss-120b|qwen|kimi|llama-4|deepseek/i.test(x) ? 0 :
+           /llama|mixtral|gemma|gpt-oss/i.test(x) ? 1 : 2);
+        return score(a) - score(b);
+      });
+      return ids.slice(0, 6);
+    } catch (e) {
+      return [];
+    }
+  }
 
+  let models = [cfg.model || AI_DEFAULT_MODELS[prov] || "gpt-4o-mini"].filter(Boolean);
+  let discovered = false;
   let lastErr = "";
-  for (const mdl of models) {
+
+  for (let idx = 0; idx < models.length; idx++) {
+    const mdl = models[idx];
     const r = await fetch(url, {
       method: "POST",
       headers: {
@@ -476,10 +500,28 @@ async function callBrowserDirectAI(promptText, cfg) {
     });
     const data = await r.json().catch(() => ({}));
     if (r.ok && data.choices?.[0]?.message?.content) {
+      // Save the discovered working model back into UI & localStorage so future calls are instant
+      const modelInp = document.getElementById("aiModelInput");
+      if (modelInp && modelInp.value.trim() !== mdl) {
+        modelInp.value = mdl;
+        const saved = getAiConfig();
+        saved.model = mdl;
+        localStorage.setItem("sakec_ideation_ai_cfg", JSON.stringify(saved));
+        updateAiModeBadge();
+      }
       return { text: data.choices[0].message.content.trim(), mode: `${prov.toUpperCase()} Direct (${mdl})` };
     }
     lastErr = data.error?.message || `HTTP ${r.status}`;
-    if (r.status === 401) break;
+    if (r.status === 401 || /no credits|insufficient_quota|billing/i.test(lastErr)) break;
+
+    // If model does not exist / decommissioned / access denied, auto-discover live models on this key once
+    if (!discovered && (r.status === 404 || r.status === 400 || /does not exist|not found|decommissioned|not have access/i.test(lastErr))) {
+      discovered = true;
+      const liveIds = await discoverLiveModels();
+      for (const lid of liveIds) {
+        if (!models.includes(lid)) models.push(lid);
+      }
+    }
   }
   throw new Error(`${prov.toUpperCase()}: ${lastErr}`);
 }
