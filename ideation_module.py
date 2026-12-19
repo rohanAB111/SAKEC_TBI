@@ -1349,7 +1349,9 @@ def handle_ideation_api(handler, method: str, parsed) -> bool:
                 custom_q = (body.get("custom_question") or "").strip()
                 ai_cfg = body.get("ai_config") or {}
                 prompt_ov = (body.get("prompt_override") or "").strip()
-                result = ideation_ai.run_ai_stage_analysis(idea, stage_id, custom_q, ai_config=ai_cfg, prompt_override=prompt_ov)
+                client_txt = (body.get("client_live_text") or "").strip()
+                client_mode = (body.get("client_live_mode") or "").strip()
+                result = ideation_ai.run_ai_stage_analysis(idea, stage_id, custom_q, ai_config=ai_cfg, prompt_override=prompt_ov, client_live_text=client_txt, client_live_mode=client_mode)
                 now = datetime.utcnow().isoformat() + "Z"
 
                 conn.execute(

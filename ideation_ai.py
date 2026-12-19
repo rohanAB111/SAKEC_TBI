@@ -448,8 +448,9 @@ def _call_openai_compatible_api(prompt: str, api_key: str, model: str, endpoint_
     }
     headers = {
         "Content-Type": "application/json",
+        "Accept": "application/json",
         "Authorization": f"Bearer {key}",
-        "User-Agent": "SAKEC-TBI-Ideation-Hub/1.0",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     }
     if "openrouter.ai" in url.lower():
         headers["HTTP-Referer"] = "https://sakec-tbi.onrender.com/ideation"
@@ -507,16 +508,37 @@ def call_live_llm(prompt: str, ai_config: dict = None) -> tuple:
         return "", "", ""
 
     if not provider or provider == "gemini":
-        mdl = model or PROVIDER_DEFAULTS["gemini"]["default_model"]
-        text, err = _call_gemini_api(prompt, api_key, mdl)
-        return text, f"Google Gemini ({mdl})", err
+        candidates = []
+        for m in [model or PROVIDER_DEFAULTS["gemini"]["default_model"], "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
+            if m and m not in candidates:
+                candidates.append(m)
+        last_err = ""
+        for mdl in candidates:
+            text, err = _call_gemini_api(prompt, api_key, mdl)
+            if text:
+                return text, f"Google Gemini ({mdl})", ""
+            last_err = err
+            if "API_KEY_INVALID" in err or "400" in err or "403" in err:
+                break
+        return "", f"Google Gemini ({candidates[0]})", last_err
 
     if provider in ("openai", "groq", "openrouter", "custom"):
         pdef = PROVIDER_DEFAULTS[provider]
-        mdl = model or pdef["default_model"]
         url = base_url or pdef["base_url"]
-        text, err = _call_openai_compatible_api(prompt, api_key, mdl, url, pdef["label"])
-        return text, f"{pdef['label']} ({mdl})", err
+        candidates = [model or pdef["default_model"]]
+        if provider == "groq":
+            for fm in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "gemma2-9b-it"]:
+                if fm not in candidates:
+                    candidates.append(fm)
+        last_err = ""
+        for mdl in candidates:
+            text, err = _call_openai_compatible_api(prompt, api_key, mdl, url, pdef["label"])
+            if text:
+                return text, f"{pdef['label']} ({mdl})", ""
+            last_err = err
+            if "401" in err or "invalid_api_key" in err.lower():
+                break
+        return "", f"{pdef['label']} ({candidates[0]})", last_err
 
     return "", "", f"Unsupported AI provider: {provider}"
 
@@ -633,7 +655,7 @@ def _generate_heuristic_stage_report(idea: dict, stage_id: str, feasibility: dic
     )
 
 
-def run_ai_stage_analysis(idea: dict, stage_id: str, custom_question: str = "", ai_config: dict = None, prompt_override: str = "") -> dict:
+def run_ai_stage_analysis(idea: dict, stage_id: str, custom_question: str = "", ai_config: dict = None, prompt_override: str = "", client_live_text: str = "", client_live_mode: str = "") -> dict:
     """Execute a guided AI Market Research / Feasibility stage using user BYOK key, server key, or Built-in Engine."""
     prompt_info = build_stage_prompt(idea, stage_id)
     full_prompt = prompt_override.strip() if (prompt_override and prompt_override.strip()) else prompt_info["prompt"]
@@ -641,7 +663,10 @@ def run_ai_stage_analysis(idea: dict, stage_id: str, custom_question: str = "", 
         full_prompt += f"\n\nAdditional Student Question:\n{custom_question.strip()}"
 
     feasibility = compute_feasibility_score(idea)
-    live_text, live_mode, live_err = call_live_llm(full_prompt, ai_config)
+    if client_live_text and client_live_text.strip():
+        live_text, live_mode, live_err = client_live_text.strip(), (client_live_mode or "Live Browser AI"), ""
+    else:
+        live_text, live_mode, live_err = call_live_llm(full_prompt, ai_config)
 
     api_warning = ""
     if live_text:
