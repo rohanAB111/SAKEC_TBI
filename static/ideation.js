@@ -145,6 +145,8 @@ async function enterApp() {
   document.getElementById("appShell").classList.remove("hidden");
   const roleLabel = isAdmin() ? "Faculty Incharge / Admin" : "Student Innovator";
   document.getElementById("userPill").textContent = `${STATE.user.full_name} (${roleLabel})`;
+  document.getElementById("adminMentorCard")?.classList.toggle("hidden", !isAdmin());
+  document.getElementById("mentorAdminCol")?.classList.toggle("hidden", !isAdmin());
   await refreshAll();
 }
 
@@ -238,7 +240,10 @@ function renderIdeasTables() {
             <td><strong>${i.feasibility_score}/100</strong></td>
             <td>${esc(i.ip_potential)}</td>
             <td>${statusBadge(i)}</td>
-            <td><button class="btn btn-primary btn-sm" onclick="openAiForIdea(${i.id})">Analyze with AI</button></td>
+            <td style="white-space:nowrap;">
+              <button class="btn btn-primary btn-sm" onclick="openAiForIdea(${i.id})">AI Studio</button>
+              ${isAdmin() ? `<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;margin-left:4px;" onclick="deleteIdea(${i.id}, '${esc(i.idea_code)}')">Delete</button>` : ""}
+            </td>
           </tr>`
         )
         .join("")
@@ -418,9 +423,35 @@ async function callBrowserDirectAI(promptText, cfg) {
   if (!key || prov === "builtin") return null;
 
   if (prov === "gemini") {
-    const models = [...new Set([cfg.model || "gemini-2.5-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"].filter(Boolean))];
+    async function discoverGeminiModels() {
+      try {
+        const mr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+        if (!mr.ok) return [];
+        const mdata = await mr.json().catch(() => ({}));
+        const skip = /embed|imagen|veo|tts|audio|robotics|aqa|bisociat|vision/i;
+        const ids = (mdata.models || [])
+          .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+          .map((m) => (m.name || "").replace(/^models\//, ""))
+          .filter((id) => id && /^gemini-/i.test(id) && !skip.test(id));
+        // Prefer latest flash models first (highest version number)
+        ids.sort((a, b) => {
+          const isFlashA = /flash/i.test(a) ? 0 : 1;
+          const isFlashB = /flash/i.test(b) ? 0 : 1;
+          if (isFlashA !== isFlashB) return isFlashA - isFlashB;
+          return b.localeCompare(a, undefined, { numeric: true });
+        });
+        return ids.slice(0, 6);
+      } catch (e) {
+        return [];
+      }
+    }
+
+    let models = [cfg.model || "gemini-2.5-flash"].filter(Boolean);
+    let discovered = false;
     let lastErr = "";
-    for (const mdl of models) {
+
+    for (let idx = 0; idx < models.length; idx++) {
+      const mdl = models[idx].replace(/^models\//, "");
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(key)}`;
       const r = await fetch(url, {
         method: "POST",
@@ -433,10 +464,31 @@ async function callBrowserDirectAI(promptText, cfg) {
       const data = await r.json().catch(() => ({}));
       if (r.ok && data.candidates?.[0]?.content?.parts) {
         const txt = data.candidates[0].content.parts.map((p) => p.text || "").join("\n").trim();
-        if (txt) return { text: txt, mode: `Google Gemini Direct (${mdl})` };
+        if (txt) {
+          const modelInp = document.getElementById("aiModelInput");
+          if (modelInp && modelInp.value.trim() !== mdl) {
+            modelInp.value = mdl;
+            const saved = getAiConfig();
+            saved.model = mdl;
+            localStorage.setItem("sakec_ideation_ai_cfg", JSON.stringify(saved));
+            updateAiModeBadge();
+          }
+          return { text: txt, mode: `Google Gemini Direct (${mdl})` };
+        }
       }
       lastErr = data.error?.message || `HTTP ${r.status}`;
-      if (r.status === 400 || r.status === 403 || lastErr.includes("API_KEY_INVALID")) break;
+      if (lastErr.includes("API_KEY_INVALID") || /free tier is not available/i.test(lastErr)) break;
+
+      if (!discovered && (r.status === 404 || r.status === 400 || r.status === 429 || /no longer available|not found|not supported/i.test(lastErr))) {
+        discovered = true;
+        // If Google's error message explicitly suggests a newer model (e.g. models/gemini-3.8-flash), try it first!
+        const sug = lastErr.match(/models\/(gemini-[a-z0-9.-]+)/i);
+        if (sug && sug[1] && !models.includes(sug[1])) models.push(sug[1]);
+        const liveIds = await discoverGeminiModels();
+        for (const lid of liveIds) {
+          if (!models.includes(lid)) models.push(lid);
+        }
+      }
     }
     throw new Error(`Gemini: ${lastErr}`);
   }
@@ -701,13 +753,101 @@ function renderMentorsTable() {
   document.getElementById("mentorsTable").innerHTML = list
     .map(
       (m) => `<tr>
-        <td><strong>${esc(m.full_name)}</strong><br><small style="color:var(--muted);">${esc(m.designation)} • ${esc(m.organization)}</small></td>
+        <td><strong>${esc(m.full_name)}</strong><br><small style="color:var(--muted);">${esc(m.designation)} • ${esc(m.organization)}</small><br><small style="color:var(--muted);">${esc(m.email)}</small></td>
         <td><span class="badge ${m.mentor_type === "Industry Mentor" ? "badge-gold" : "badge-navy"}">${esc(m.mentor_type)}</span></td>
         <td style="font-size:12px;">${esc(m.expertise_areas)}</td>
         <td style="font-size:12px;">${esc(m.availability)}</td>
+        ${isAdmin() ? `<td style="white-space:nowrap;">
+          <button class="btn btn-outline btn-sm" onclick="startEditMentor(${m.id})">Edit</button>
+          <button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;margin-left:4px;" onclick="deleteMentor(${m.id}, '${esc(m.full_name)}')">Delete</button>
+        </td>` : ""}
       </tr>`
     )
     .join("");
+}
+
+function startEditMentor(mentorId) {
+  const m = STATE.mentors.find((x) => x.id === mentorId);
+  if (!m) return;
+  document.getElementById("editMentorId").value = String(m.id);
+  document.getElementById("mFullName").value = m.full_name || "";
+  document.getElementById("mType").value = m.mentor_type || "College Faculty";
+  document.getElementById("mOrg").value = m.organization || "";
+  document.getElementById("mDesig").value = m.designation || "";
+  document.getElementById("mSector").value = m.department_or_sector || "";
+  document.getElementById("mEmail").value = m.email || "";
+  document.getElementById("mAvail").value = m.availability || "";
+  document.getElementById("mExpertise").value = m.expertise_areas || "";
+  document.getElementById("mentorFormTitle").textContent = `Admin: Editing Mentor — ${m.full_name}`;
+  document.getElementById("saveMentorBtn").textContent = "Save Mentor Changes";
+  document.getElementById("cancelEditMentorBtn").classList.remove("hidden");
+  document.getElementById("adminMentorCard").scrollIntoView({ behavior: "smooth" });
+}
+
+function resetMentorForm() {
+  document.getElementById("adminMentorForm").reset();
+  document.getElementById("editMentorId").value = "";
+  document.getElementById("mentorFormTitle").textContent = "Admin: Add or Edit College / Industry Mentor";
+  document.getElementById("saveMentorBtn").textContent = "+ Add Mentor to Directory";
+  document.getElementById("cancelEditMentorBtn").classList.add("hidden");
+}
+
+async function handleSaveMentor(ev) {
+  ev.preventDefault();
+  const editId = document.getElementById("editMentorId").value.trim();
+  const payload = {
+    full_name: document.getElementById("mFullName").value.trim(),
+    mentor_type: document.getElementById("mType").value,
+    organization: document.getElementById("mOrg").value.trim(),
+    designation: document.getElementById("mDesig").value.trim(),
+    department_or_sector: document.getElementById("mSector").value.trim(),
+    email: document.getElementById("mEmail").value.trim(),
+    availability: document.getElementById("mAvail").value.trim() || "Open for Mentorship",
+    expertise_areas: document.getElementById("mExpertise").value.trim(),
+  };
+  try {
+    const endpoint = editId ? `/api/ideation/mentors/${editId}/update` : "/api/ideation/mentors";
+    const res = await api(endpoint, { method: "POST", body: JSON.stringify(payload) });
+    showToast(res.message || "Mentor saved!");
+    resetMentorForm();
+    await refreshAll();
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+async function deleteMentor(mentorId, name) {
+  if (!confirm(`Remove mentor "${name}" from the active SAKEC directory?`)) return;
+  try {
+    const res = await api(`/api/ideation/mentors/${mentorId}/delete`, { method: "POST", body: "{}" });
+    showToast(res.message || "Mentor removed.");
+    await refreshAll();
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+async function deleteIdea(ideaId, code) {
+  if (!confirm(`Permanently delete student idea ${code}? This cannot be undone.`)) return;
+  try {
+    const res = await api(`/api/ideation/ideas/${ideaId}/delete`, { method: "POST", body: "{}" });
+    showToast(res.message || "Idea deleted.");
+    await refreshAll();
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
+}
+
+async function requestIdeaRevision(ideaId) {
+  const remarks = prompt("Enter revision feedback for the student team:", "Please complete Stage 2 Market Research and refine your prototype demo before Pre-Incubation induction.");
+  if (!remarks) return;
+  try {
+    const res = await api(`/api/ideation/ideas/${ideaId}/reject`, { method: "POST", body: JSON.stringify({ remarks }) });
+    showToast(res.message || "Marked as Needs Revision.");
+    await refreshAll();
+  } catch (err) {
+    showToast("Error: " + err.message);
+  }
 }
 
 async function handleMentorRequest(ev) {
@@ -811,9 +951,9 @@ function renderPreIncQueue() {
             <td><strong>${i.feasibility_score}/100</strong> (TRL ${i.trl_level})</td>
             <td>${statusBadge(i)}</td>
             <td>${i.linked_startup_id ? `<span class="badge badge-green">Synced TBI #${i.linked_startup_id}</span>` : "Not Yet Inducted"}</td>
-            <td>${
-              isAdmin() && !i.linked_startup_id
-                ? `<button class="btn btn-success btn-sm" onclick="promoteIdeaToTbi(${i.id})">Approve &amp; Sync to Main TBI</button>`
+            <td style="white-space:nowrap;">${
+              isAdmin()
+                ? `${!i.linked_startup_id ? `<button class="btn btn-success btn-sm" onclick="promoteIdeaToTbi(${i.id})">Approve &amp; Sync</button> <button class="btn btn-outline btn-sm" onclick="requestIdeaRevision(${i.id})">Revision</button> ` : `<span style="color:var(--success);font-size:12px;font-weight:600;margin-right:6px;">Active in Main TBI</span>`}<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;" onclick="deleteIdea(${i.id}, '${esc(i.idea_code)}')">Delete</button>`
                 : i.linked_startup_id
                 ? `<span style="color:var(--success);font-size:12px;font-weight:600;">Active in Main TBI</span>`
                 : `<span style="color:var(--muted);font-size:12px;">Awaiting Incharge Review</span>`

@@ -412,13 +412,62 @@
                 <option value="Industry Mentor">Industry Mentors</option>
               </select>
             </div>
-            <div style="overflow-x:auto;max-height:360px;">
+            <div style="overflow-x:auto;max-height:380px;">
               <table>
-                <thead><tr><th>Mentor</th><th>Category</th><th>Expertise</th><th>Availability</th></tr></thead>
+                <thead><tr><th>Mentor</th><th>Category</th><th>Expertise</th><th>Availability</th><th id="mentorAdminCol" class="hidden">Admin</th></tr></thead>
                 <tbody id="mentorsTable"></tbody>
               </table>
             </div>
           </div>
+        </div>
+
+        <!-- Admin-Only Add / Edit Mentor Panel -->
+        <div id="adminMentorCard" class="card hidden" style="border-left:4px solid var(--navy);">
+          <div class="card-header">
+            <h2 id="mentorFormTitle">Admin: Add or Edit College / Industry Mentor</h2>
+            <button type="button" id="cancelEditMentorBtn" class="btn btn-outline btn-sm hidden" onclick="resetMentorForm()">Cancel Edit</button>
+          </div>
+          <form id="adminMentorForm" onsubmit="handleSaveMentor(event)">
+            <input type="hidden" id="editMentorId" value="" />
+            <div class="form-grid">
+              <div class="field">
+                <label>Full Name *</label>
+                <input id="mFullName" type="text" placeholder="e.g. Dr. / Prof. / Mr. ..." required />
+              </div>
+              <div class="field">
+                <label>Mentor Category *</label>
+                <select id="mType">
+                  <option value="College Faculty">College Faculty</option>
+                  <option value="Industry Mentor">Industry Mentor</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Organization / Department *</label>
+                <input id="mOrg" type="text" placeholder="e.g. SAKEC EXTC or Company Name" required />
+              </div>
+              <div class="field">
+                <label>Designation *</label>
+                <input id="mDesig" type="text" placeholder="e.g. Associate Professor / Founder & CTO" required />
+              </div>
+              <div class="field">
+                <label>Department or Sector *</label>
+                <input id="mSector" type="text" placeholder="e.g. AI&DS, FinTech, Hardware/IoT" required />
+              </div>
+              <div class="field">
+                <label>Email *</label>
+                <input id="mEmail" type="email" placeholder="mentor@sakec.ac.in" required />
+              </div>
+              <div class="field">
+                <label>Availability Schedule</label>
+                <input id="mAvail" type="text" placeholder="e.g. Tue & Thu (2:00 PM - 5:00 PM)" />
+              </div>
+              <div class="field full">
+                <label>Expertise Areas *</label>
+                <input id="mExpertise" type="text" placeholder="e.g. IoT Prototyping, IPR/Patents, SaaS GTM, Pitch Readiness" required />
+              </div>
+            </div>
+            <button type="submit" id="saveMentorBtn" class="btn btn-primary" style="margin-top:8px;">+ Add Mentor to Directory</button>
+          </form>
         </div>
 
         <div class="card">
