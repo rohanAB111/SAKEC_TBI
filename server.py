@@ -594,6 +594,8 @@ class SAKECTBIRequestHandler(http.server.BaseHTTPRequestHandler):
         return self._send_json({"error": "Endpoint not found"}, 404)
 
     def do_POST(self):
+        if ideation_server.handle_ideation_request(self, "POST"):
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         body = self._read_json_body()
@@ -872,6 +874,8 @@ class SAKECTBIRequestHandler(http.server.BaseHTTPRequestHandler):
         return self._send_json({"error": "Endpoint not found"}, 404)
 
     def do_PUT(self):
+        if ideation_server.handle_ideation_request(self, "PUT"):
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         body = self._read_json_body()
