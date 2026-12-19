@@ -264,10 +264,50 @@
 
       <!-- TAB 3: AI MARKET RESEARCH & PROMPT STUDIO -->
       <section id="tab-ai" class="hidden">
+        <div class="card" style="border-left:4px solid var(--gold);">
+          <div class="card-header">
+            <h2>Connect Your AI API Key (Gemini, OpenAI, Groq, OpenRouter or Custom)</h2>
+            <span id="aiModeBadge" class="badge badge-navy">AI Engine Ready</span>
+          </div>
+          <p style="font-size:12.5px;color:var(--muted);margin-top:0;">
+            Enter your own free or paid API key (e.g., Google Gemini from <strong>aistudio.google.com</strong>, Groq, OpenAI, or any OpenAI-compatible API). Your key is stored only in your browser and sent directly when running prompts. Leave blank to use the built-in SAKEC AI Feasibility Engine.
+          </p>
+          <div class="form-grid">
+            <div class="field">
+              <label>AI Provider</label>
+              <select id="aiProviderSelect" onchange="onAiProviderChange()">
+                <option value="gemini">Google Gemini (Recommended — Free Tier)</option>
+                <option value="openai">OpenAI (GPT-4o / GPT-4o-mini)</option>
+                <option value="groq">Groq (Llama 3.3 70B — Fast Free Tier)</option>
+                <option value="openrouter">OpenRouter (Multi-Model)</option>
+                <option value="custom">Custom OpenAI-Compatible API</option>
+                <option value="builtin">Built-in Offline SAKEC Engine</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Model Name</label>
+              <input id="aiModelInput" type="text" value="gemini-2.5-flash" placeholder="e.g. gemini-2.5-flash or gpt-4o-mini" />
+            </div>
+            <div class="field">
+              <label>API Key (Stored Locally in Your Browser)</label>
+              <input id="aiApiKeyInput" type="password" placeholder="Paste your API key (e.g. AIza... or sk-...)" />
+            </div>
+            <div class="field hidden" id="aiBaseUrlField">
+              <label>Custom Endpoint Base URL</label>
+              <input id="aiBaseUrlInput" type="url" placeholder="https://api.example.com/v1/chat/completions" />
+            </div>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveAiConfig()">Save API Key</button>
+            <button type="button" class="btn btn-gold btn-sm" id="testAiBtn" onclick="testAiConfig()">Test AI Connection</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="clearAiConfig()">Clear Key</button>
+            <span id="aiTestStatus" style="font-size:12.5px;color:var(--muted);"></span>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-header">
             <h2>Integrated AI Market Research, Feasibility &amp; 6-Stage Prompt Studio</h2>
-            <span id="aiModeBadge" class="badge badge-navy">AI Engine Ready</span>
           </div>
           <div class="form-grid" style="align-items:end;">
             <div class="field">
@@ -275,7 +315,7 @@
               <select id="aiIdeaSelect" onchange="loadAiStudioForIdea()"></select>
             </div>
             <div class="field">
-              <label>Optional Custom Question for AI Mentor</label>
+              <label>Optional Follow-Up Question for AI</label>
               <input id="aiCustomQuestion" type="text" placeholder="e.g. How should we price our pilot for Mumbai clinics?" />
             </div>
           </div>
@@ -289,11 +329,11 @@
             </div>
             <div id="stageCards" class="stage-grid"></div>
             <div class="field">
-              <label>Auto-Generated Personalized Prompt (Ready to Run or Copy)</label>
-              <div id="activePromptBox" class="prompt-box">Select an idea above to generate tailored prompts.</div>
+              <label>Personalized Prompt (Editable — Sent Directly to Your Connected AI)</label>
+              <textarea id="activePromptBox" class="prompt-box" style="width:100%;min-height:210px;border:1px solid #334155;"></textarea>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;">
-              <button class="btn btn-primary" id="runAiBtn" onclick="runSelectedAiStage()">Run Integrated AI Analysis</button>
+              <button class="btn btn-primary" id="runAiBtn" onclick="runSelectedAiStage()">Run Prompt with AI</button>
               <button class="btn btn-outline" onclick="copyActivePrompt()">Copy Prompt</button>
             </div>
           </div>

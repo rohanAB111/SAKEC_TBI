@@ -71,12 +71,7 @@ async function loadMeta() {
   document.getElementById("ideaTrl").innerHTML = trlOpts;
   document.getElementById("progTrl").innerHTML = trlOpts;
 
-  const aiBadge = document.getElementById("aiModeBadge");
-  if (aiBadge) {
-    aiBadge.textContent = STATE.meta.gemini_live_enabled
-      ? "Gemini Live AI Connected"
-      : "SAKEC Built-in AI Feasibility Engine";
-  }
+  loadSavedAiConfig();
 }
 
 async function handleLogin(ev) {
@@ -342,17 +337,126 @@ function renderStageCards() {
     .join("");
 }
 
+const AI_DEFAULT_MODELS = {
+  gemini: "gemini-2.5-flash",
+  openai: "gpt-4o-mini",
+  groq: "llama-3.3-70b-versatile",
+  openrouter: "google/gemini-2.0-flash-exp:free",
+  custom: "gpt-4o-mini",
+  builtin: "sakec-heuristic-v1",
+};
+
+function getAiConfig() {
+  try {
+    return JSON.parse(localStorage.getItem("sakec_ideation_ai_cfg") || "{}") || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function loadSavedAiConfig() {
+  const cfg = getAiConfig();
+  const prov = cfg.provider || "gemini";
+  const provEl = document.getElementById("aiProviderSelect");
+  if (!provEl) return;
+  provEl.value = prov;
+  document.getElementById("aiModelInput").value = cfg.model || AI_DEFAULT_MODELS[prov] || "gemini-2.5-flash";
+  document.getElementById("aiApiKeyInput").value = cfg.api_key || "";
+  document.getElementById("aiBaseUrlInput").value = cfg.base_url || "";
+  document.getElementById("aiBaseUrlField").classList.toggle("hidden", prov !== "custom");
+  updateAiModeBadge();
+}
+
+function onAiProviderChange() {
+  const prov = document.getElementById("aiProviderSelect").value;
+  document.getElementById("aiModelInput").value = AI_DEFAULT_MODELS[prov] || "";
+  document.getElementById("aiBaseUrlField").classList.toggle("hidden", prov !== "custom");
+  document.getElementById("aiTestStatus").textContent = "";
+}
+
+function updateAiModeBadge() {
+  const cfg = getAiConfig();
+  const badge = document.getElementById("aiModeBadge");
+  if (!badge) return;
+  if (cfg.api_key && cfg.provider !== "builtin") {
+    badge.textContent = `Live BYOK: ${(cfg.provider || "gemini").toUpperCase()} (${cfg.model || "default"})`;
+    badge.className = "badge badge-green";
+  } else if (STATE.meta && STATE.meta.gemini_live_enabled) {
+    badge.textContent = "Server Gemini Live AI Connected";
+    badge.className = "badge badge-green";
+  } else {
+    badge.textContent = "Built-in AI Engine (Add API Key for Live LLM)";
+    badge.className = "badge badge-navy";
+  }
+}
+
+function saveAiConfig() {
+  const cfg = {
+    provider: document.getElementById("aiProviderSelect").value,
+    model: document.getElementById("aiModelInput").value.trim(),
+    api_key: document.getElementById("aiApiKeyInput").value.trim(),
+    base_url: document.getElementById("aiBaseUrlInput").value.trim(),
+  };
+  localStorage.setItem("sakec_ideation_ai_cfg", JSON.stringify(cfg));
+  updateAiModeBadge();
+  document.getElementById("aiTestStatus").textContent = "Saved in browser!";
+  showToast("AI API configuration saved locally in your browser.");
+}
+
+function clearAiConfig() {
+  localStorage.removeItem("sakec_ideation_ai_cfg");
+  document.getElementById("aiApiKeyInput").value = "";
+  document.getElementById("aiBaseUrlInput").value = "";
+  document.getElementById("aiTestStatus").textContent = "API key cleared.";
+  updateAiModeBadge();
+  showToast("Cleared saved API key. Using Built-in SAKEC Engine.");
+}
+
+async function testAiConfig() {
+  saveAiConfig();
+  const cfg = getAiConfig();
+  const statusEl = document.getElementById("aiTestStatus");
+  const btn = document.getElementById("testAiBtn");
+  btn.disabled = true;
+  statusEl.textContent = "Testing live AI connection...";
+  statusEl.style.color = "var(--muted)";
+  try {
+    const res = await api("/api/ideation/ai-test", {
+      method: "POST",
+      body: JSON.stringify({ ai_config: cfg }),
+    });
+    statusEl.textContent = `Connected! (${res.mode})`;
+    statusEl.style.color = "var(--success)";
+    showToast(`Live AI connected: ${res.mode}`);
+  } catch (err) {
+    statusEl.textContent = `Failed: ${err.message}`;
+    statusEl.style.color = "var(--danger)";
+    showToast("Connection test failed: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderSimpleMarkdown(md) {
+  let out = esc(md || "");
+  out = out.replace(/^###\s+(.+)$/gm, '<h4 style="color:var(--navy);margin:12px 0 4px;">$1</h4>');
+  out = out.replace(/^##\s+(.+)$/gm, '<h3 style="color:var(--navy);margin:14px 0 6px;">$1</h3>');
+  out = out.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/`([^`]+)`/g, '<code style="background:#e2e8f0;padding:1px 4px;border-radius:4px;">$1</code>');
+  return out;
+}
+
 function selectStage(stageId) {
   STATE.selectedStageId = stageId;
   renderStageCards();
   const st = STATE.currentPrompts.find((x) => x.stage_id === stageId) || STATE.currentPrompts[0];
   if (st) {
-    document.getElementById("activePromptBox").textContent = st.prompt;
+    document.getElementById("activePromptBox").value = st.prompt;
   }
 }
 
 function copyActivePrompt() {
-  const txt = document.getElementById("activePromptBox").textContent;
+  const txt = document.getElementById("activePromptBox").value;
   navigator.clipboard?.writeText(txt);
   showToast("Guided prompt copied to clipboard!");
 }
@@ -376,28 +480,46 @@ function renderFeasibility(f) {
 async function runSelectedAiStage() {
   const ideaId = document.getElementById("aiIdeaSelect").value;
   if (!ideaId) return showToast("Submit or select an idea first.");
+  // Auto-save current inputs from the API key bar so users don't even have to click Save first
+  const curKey = (document.getElementById("aiApiKeyInput")?.value || "").trim();
+  const cfg = {
+    provider: document.getElementById("aiProviderSelect")?.value || "gemini",
+    model: (document.getElementById("aiModelInput")?.value || "").trim(),
+    api_key: curKey,
+    base_url: (document.getElementById("aiBaseUrlInput")?.value || "").trim(),
+  };
+  if (curKey || cfg.provider === "builtin") {
+    localStorage.setItem("sakec_ideation_ai_cfg", JSON.stringify(cfg));
+    updateAiModeBadge();
+  }
+
   const btn = document.getElementById("runAiBtn");
   btn.disabled = true;
-  btn.textContent = "Running AI Research...";
+  btn.textContent = curKey ? "Calling Live AI..." : "Running AI Research...";
   try {
     const res = await api(`/api/ideation/ideas/${ideaId}/ai-evaluate`, {
       method: "POST",
       body: JSON.stringify({
         stage_id: STATE.selectedStageId,
         custom_question: document.getElementById("aiCustomQuestion").value.trim(),
+        prompt_override: document.getElementById("activePromptBox").value.trim(),
+        ai_config: cfg,
       }),
     });
     document.getElementById("aiOutputMeta").textContent = `${res.stage_title} • ${res.ai_mode}`;
-    document.getElementById("aiOutputBox").textContent = res.analysis_markdown;
+    const warnHtml = res.api_warning
+      ? `<div style="background:#fef3c7;color:#92400e;padding:8px 10px;border-radius:6px;margin-bottom:10px;font-size:12.5px;"><strong>Note:</strong> ${esc(res.api_warning)}</div>`
+      : "";
+    document.getElementById("aiOutputBox").innerHTML = warnHtml + renderSimpleMarkdown(res.analysis_markdown);
     renderFeasibility(res.feasibility);
-    showToast(`AI ${res.stage_title} complete & saved!`);
+    showToast(`AI ${res.stage_title} complete (${res.ai_mode})!`);
     await refreshAll();
     await loadAiStudioForIdea();
   } catch (err) {
     showToast("AI Error: " + err.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = "Run Integrated AI Analysis";
+    btn.textContent = "Run Prompt with AI";
   }
 }
 
