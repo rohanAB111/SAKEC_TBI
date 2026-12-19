@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import urllib.parse
 from datetime import datetime, timedelta
 
@@ -66,9 +67,18 @@ def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
 
+_DB_INIT_LOCK = threading.Lock()
+_DB_INITIALIZED_PATH = None
+
+
 def get_conn():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 30000;")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL;")
+    except Exception:
+        pass
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
@@ -78,6 +88,17 @@ def _table_exists(conn, table_name: str) -> bool:
         "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table_name,)
     ).fetchone()
     return row is not None
+
+
+def ensure_ideation_db():
+    global _DB_INITIALIZED_PATH
+    if _DB_INITIALIZED_PATH == DB_PATH:
+        return
+    with _DB_INIT_LOCK:
+        if _DB_INITIALIZED_PATH == DB_PATH:
+            return
+        init_ideation_db()
+        _DB_INITIALIZED_PATH = DB_PATH
 
 
 def init_ideation_db():
@@ -953,13 +974,23 @@ def handle_ideation_api(handler, method: str, parsed) -> bool:
     path = parsed.path.rstrip("/")
     if not path.startswith("/api/ideation"):
         return False
+    try:
+        return _handle_ideation_api_inner(handler, method, parsed, path)
+    except Exception as exc:
+        try:
+            _send_json(handler, {"error": f"Server error: {str(exc)}"}, 500)
+        except Exception:
+            pass
+        return True
 
+
+def _handle_ideation_api_inner(handler, method: str, parsed, path: str) -> bool:
     if method == "OPTIONS":
         _send_json(handler, {"ok": True}, 200)
         return True
 
-    # Ensure tables exist even when mounted into existing server.py
-    init_ideation_db()
+    # Ensure tables exist once per process (thread-safe, avoids SQLite lock storms)
+    ensure_ideation_db()
 
     # 1. Public metadata (departments, domains, stages)
     if method == "GET" and path == "/api/ideation/meta":
